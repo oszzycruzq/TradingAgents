@@ -69,6 +69,26 @@ def extract_decision(text: str) -> str | None:
     return m[-1].upper() if m else None
 
 
+_SPEAKERS = {
+    "Bull Analyst": "bull", "Bear Analyst": "bear",
+    "Risky Analyst": "aggressive", "Safe Analyst": "conservative", "Neutral Analyst": "neutral",
+}
+_SPEAKER_RE = re.compile(r"(?:^|\n)(" + "|".join(_SPEAKERS) + r"):\s*")
+
+
+def split_debate(history: str) -> list[dict]:
+    """Turn a debate history ("Bull Analyst: ...\nBear Analyst: ...") into ordered messages."""
+    if not history:
+        return []
+    parts = _SPEAKER_RE.split(history)
+    # parts = [preamble, speaker, text, speaker, text, ...]
+    return [
+        {"speaker": _SPEAKERS[parts[i]], "text": parts[i + 1].strip()}
+        for i in range(1, len(parts) - 1, 2)
+        if parts[i + 1].strip()
+    ]
+
+
 def state_to_view(state: dict, analysts: list[str]) -> dict:
     """Convert a (possibly partial) graph state into pipeline statuses and report texts."""
     debate = state.get("investment_debate_state") or {}
@@ -125,6 +145,8 @@ def state_to_view(state: dict, analysts: list[str]) -> dict:
             "neutral": risk.get("neutral_history") or "",
             "final": final,
         },
+        "debate": split_debate(debate.get("history") or ""),
+        "risk_debate": split_debate(risk.get("history") or ""),
     }
 
 

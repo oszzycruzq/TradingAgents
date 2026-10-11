@@ -12,6 +12,13 @@
     timer: null,
     startedAt: 0,
     source: null,
+    stages: null,
+    debate: [],
+    riskDebate: [],
+    decision: null,
+    view: 'terminal',
+    roomDebate: 'research',
+    expanded: new Set(),
   };
 
   // ---------- helpers ----------
@@ -25,7 +32,9 @@
 
   function plainSummary(text, max = 280) {
     if (!text) return '';
-    const para = text.split(/\n\s*\n/).map((p) => p.replace(/[#*_>`|-]+/g, ' ').replace(/\s+/g, ' ').trim()).find((p) => p.length > 60) || text;
+    const clean = (p) => p.replace(/^\s*(#+|[-*+]\s|>)\s*/gm, '').replace(/[*_`|]+/g, '').replace(/\s+/g, ' ').trim();
+    const paras = text.split(/\n\s*\n/).map(clean).filter(Boolean);
+    const para = paras.find((p) => p.length > 60) || paras.join(' ');
     return para.length > max ? para.slice(0, max).replace(/\s+\S*$/, '') + '…' : para;
   }
 
@@ -83,6 +92,8 @@
             <span class="st">${STATUS_LABEL[a.status] || ''}</span>
           </div>`).join('')}
       </div>`).join('');
+    state.stages = stages;
+    renderRoom();
   }
 
   // ---------- reports ----------
@@ -125,6 +136,7 @@
       b.setAttribute('aria-selected', b.dataset.tab === state.tab);
       b.classList.toggle('has-content', TAB_KEYS[b.dataset.tab].some((k) => r[k]));
     });
+    renderRoom();
   }
 
   // ---------- decision ----------
@@ -143,6 +155,8 @@
       el.textContent = '—';
     }
     $('decision-chips').innerHTML = (chips || []).map((c) => `<span class="chip">${escapeHtml(c)}</span>`).join('');
+    state.decision = decision;
+    renderRoom();
   }
 
   // ---------- chart ----------
@@ -254,6 +268,9 @@
     } catch (err) { showBanner(err.message); return; }
 
     state.reports = {};
+    state.debate = [];
+    state.riskDebate = [];
+    state.expanded.clear();
     state.tab = analysts[0];
     renderReport();
     renderStages(defaultStages(analysts));
@@ -270,6 +287,8 @@
       if (ev.type === 'state') {
         renderStages(ev.stages, analysts);
         state.reports = ev.reports;
+        state.debate = ev.debate || [];
+        state.riskDebate = ev.risk_debate || [];
         $('tool-calls').textContent = `Tool calls ${ev.tool_calls}`;
         renderReport();
       } else if (ev.type === 'done') {
@@ -297,12 +316,15 @@
   }
 
   async function loadHistory() {
+    let html;
     try {
       const { items } = await getJSON('/api/history');
-      $('history').innerHTML = items.length
+      html = items.length
         ? items.map((i) => `<li><button type="button" data-ticker="${escapeHtml(i.ticker)}" data-date="${escapeHtml(i.date)}"><span>${escapeHtml(i.ticker)}</span><span>${escapeHtml(i.date)}</span></button></li>`).join('')
         : `<li class="empty">No saved runs yet.</li>`;
-    } catch { $('history').innerHTML = `<li class="empty">Couldn't load history.</li>`; }
+    } catch { html = `<li class="empty">Couldn't load history.</li>`; }
+    $('history').innerHTML = html;
+    $('room-history').innerHTML = html;
   }
 
   async function openHistory(ticker, date) {
@@ -313,6 +335,9 @@
       $('ticker').value = ticker;
       $('date').value = date;
       state.reports = data.reports;
+      state.debate = data.debate || [];
+      state.riskDebate = data.risk_debate || [];
+      state.expanded.clear();
       state.tab = 'final';
       renderStages(data.stages, Object.keys(ANALYST_NAMES).filter((a) => data.reports[a]));
       renderReport();
@@ -321,6 +346,205 @@
       $('tool-calls').textContent = 'Tool calls —';
       loadMarket(ticker, date, false);
     } catch (err) { showBanner(err.message); }
+  }
+
+  // ---------- agent room ----------
+  const SPEAKER = {
+    bull: { name: 'Bull researcher', tone: 'bull', color: '#1D4ED8', side: 'left', icon: '<polyline points="4 15 12 7 20 15"></polyline>' },
+    bear: { name: 'Bear researcher', tone: 'bear', color: '#C2410C', side: 'right', icon: '<polyline points="4 9 12 17 20 9"></polyline>' },
+    aggressive: { name: 'Aggressive analyst', tone: 'bull', color: '#1D4ED8', side: 'left', letter: 'A' },
+    conservative: { name: 'Conservative analyst', tone: 'bear', color: '#C2410C', side: 'right', letter: 'C' },
+    neutral: { name: 'Neutral analyst', tone: 'mid', color: '#4B5563', side: 'left', letter: 'N' },
+  };
+  const ROUND_SIZE = { research: 2, risk: 3 };
+  const CLAMP_AT = 700;
+
+  const allAgents = () => (state.stages || []).flatMap((s) => s.agents);
+
+  function stageStatus(stage) {
+    const agents = stage.agents.filter((a) => a.status !== 'skipped');
+    if (agents.length && agents.every((a) => a.status === 'done')) return 'done';
+    if (agents.some((a) => a.status === 'running' || a.status === 'done')) return 'running';
+    return 'queued';
+  }
+
+  function extractDecision(text) {
+    if (!text) return null;
+    const explicit = text.match(/FINAL TRANSACTION PROPOSAL:\s*\**\s*(BUY|SELL|HOLD)/i);
+    if (explicit) return explicit[1].toUpperCase();
+    const all = text.match(/\b(BUY|SELL|HOLD)\b/g);
+    return all ? all[all.length - 1] : null;
+  }
+
+  function stepDetail(i, status) {
+    const r = state.reports;
+    if (i === 0) {
+      if (status === 'queued') return 'Waiting';
+      const filed = Object.keys(ANALYST_NAMES).filter((a) => r[a]).length;
+      const total = state.stages ? state.stages[0].agents.filter((a) => a.status !== 'skipped').length : 4;
+      return `${filed} of ${total} reports filed`;
+    }
+    if (status === 'done') {
+      if (i === 1) return 'Verdict ready';
+      if (i === 2) return `Proposed ${extractDecision(r.trader) || 'a plan'}`;
+      if (i === 3) return 'Risk reviewed';
+      return state.decision && state.decision !== 'pending' ? `Final: ${state.decision}` : 'Done';
+    }
+    if (status === 'running') return i === 1 || i === 3 ? 'Debating…' : 'Working…';
+    return 'Waiting';
+  }
+
+  function renderProgress() {
+    const names = ['Analysts', 'Research debate', 'Trader', 'Risk debate', 'Decision'];
+    const stages = state.stages || defaultStages(Object.keys(ANALYST_NAMES));
+    $('room-progress').innerHTML = stages.map((stage, i) => {
+      const st = stageStatus(stage);
+      const num = st === 'done'
+        ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true"><polyline points="5 12 10 17 19 7"></polyline></svg>'
+        : i + 1;
+      return `<div class="step ${st}">
+        <div class="step-num">${num}</div>
+        <div class="step-text"><b>${names[i]}</b><span>${escapeHtml(stepDetail(i, st))}</span></div>
+        <div class="step-line"></div>
+      </div>`;
+    }).join('');
+  }
+
+  function avatar(sp) {
+    const inner = sp.icon
+      ? `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" aria-hidden="true">${sp.icon}</svg>`
+      : sp.letter;
+    return `<div class="avatar" style="background:${sp.color}" aria-hidden="true">${inner}</div>`;
+  }
+
+  function moreButton(key, text) {
+    if (text.length <= CLAMP_AT) return '';
+    return `<button type="button" class="more" data-expand="${key}">${state.expanded.has(key) ? 'Show less' : 'Show more'}</button>`;
+  }
+
+  const clampClass = (key, text) => (text.length > CLAMP_AT && !state.expanded.has(key) ? 'clamped' : '');
+
+  function renderThread() {
+    const research = state.roomDebate === 'research';
+    const msgs = research ? state.debate : state.riskDebate;
+    const verdictText = research ? state.reports.research_manager : state.reports.final;
+    const perRound = ROUND_SIZE[state.roomDebate];
+    const roundLabel = msgs.length ? `round ${Math.ceil(msgs.length / perRound)}` : 'not started';
+
+    $('debate-title').textContent = research ? 'Research debate' : 'Risk debate';
+    $('debate-sub').textContent = research
+      ? `Bull vs Bear, judged by the Research Manager · ${roundLabel}`
+      : `Aggressive, Conservative and Neutral, judged by the Portfolio Manager · ${roundLabel}`;
+    document.querySelectorAll('.pills button').forEach((b) => {
+      const on = b.dataset.debate === state.roomDebate;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on);
+    });
+
+    let html = msgs.map((m, i) => {
+      const sp = SPEAKER[m.speaker];
+      const key = `${state.roomDebate}-${i}`;
+      return `<div class="msg ${sp.side === 'right' ? 'right' : ''}">
+        ${avatar(sp)}
+        <div class="msg-body">
+          <div class="msg-meta"><b style="color:${sp.color}">${sp.name}</b> · Round ${Math.floor(i / perRound) + 1}</div>
+          <div class="bubble tone-${sp.tone}-bg ${clampClass(key, m.text)}">${renderMarkdown(m.text)}</div>
+          ${moreButton(key, m.text)}
+        </div>
+      </div>`;
+    }).join('');
+
+    if (verdictText) {
+      const key = `${state.roomDebate}-verdict`;
+      const done = state.decision && state.decision !== 'pending';
+      const judge = research ? 'Research Manager verdict' : `Portfolio Manager decision${done ? ` — ${state.decision}` : ''}`;
+      html += `<div class="verdict">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#15171A" stroke-width="2" aria-hidden="true"><path d="M12 3v18"></path><path d="M5 7h14"></path><path d="M5 7l-3 7h6z"></path><path d="M19 7l-3 7h6z"></path></svg>
+        <div class="verdict-body"><b>${judge}</b>
+          <div class="bubble ${clampClass(key, verdictText)}" style="padding:0">${renderMarkdown(verdictText)}</div>
+          ${moreButton(key, verdictText)}
+        </div>
+      </div>`;
+    }
+
+    if (!html) {
+      const msg = !state.running
+        ? 'Run an analysis or open a past run to watch the agents debate.'
+        : research
+          ? 'The debate starts once the analysts have filed their reports.'
+          : 'The risk team debates after the Trader makes a plan.';
+      html = `<div class="empty">${msg}</div>`;
+    }
+    const thread = $('thread');
+    const atBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
+    thread.innerHTML = html;
+    if (state.running && atBottom) thread.scrollTop = thread.scrollHeight;
+  }
+
+  function renderActivity() {
+    const running = allAgents().filter((a) => a.status === 'running').map((a) => a.name);
+    $('room-activity').innerHTML = state.running && running.length
+      ? `<span class="pulse" aria-hidden="true"></span>${escapeHtml(running.join(', '))} ${running.length > 1 ? 'are' : 'is'} working…`
+      : '';
+  }
+
+  function renderRoomDecision() {
+    const r = state.reports;
+    const d = state.decision;
+    const ticker = escapeHtml($('ticker').value.toUpperCase());
+    let html;
+    if (d && d !== 'pending') {
+      html = `<div class="label">Final decision · Portfolio Manager</div>
+        <div class="big"><span class="word ${d.toLowerCase()}">${escapeHtml(d)}</span><span class="sub">${ticker}</span></div>
+        <p>${escapeHtml(plainSummary(r.final))}</p>`;
+    } else if (r.trader) {
+      const t = extractDecision(r.trader) || 'PLAN';
+      html = `<div class="label">Trader's proposal · awaiting risk sign-off</div>
+        <div class="big"><span class="word ${t.toLowerCase()}">${escapeHtml(t)}</span><span class="sub">${ticker}</span></div>
+        <p>${escapeHtml(plainSummary(r.trader))}</p>`;
+    } else {
+      html = `<div class="label">Decision</div>
+        <div class="big"><span class="word">${d === 'pending' ? 'Working…' : '—'}</span></div>
+        <p>${d === 'pending' ? 'The Trader proposes a plan after the research debate.' : 'Start an analysis to see what the team decides.'}</p>`;
+    }
+    $('room-decision').innerHTML = html;
+  }
+
+  function renderRoomReports() {
+    const statusOf = Object.fromEntries((state.stages ? state.stages[0].agents : []).map((a) => [a.id, a.status]));
+    const TAG = { done: 'Filed', running: 'Working', queued: 'Queued', skipped: 'Off' };
+    $('room-reports').innerHTML = Object.keys(ANALYST_NAMES).map((id) => {
+      const text = state.reports[id];
+      const st = statusOf[id] || (text ? 'done' : 'queued');
+      const body = text ? escapeHtml(plainSummary(text, 200)) : st === 'skipped' ? 'Not part of this run.' : 'No report yet.';
+      return `<article class="rcard">
+        <div class="rcard-head"><b>${ANALYST_NAMES[id]}</b><span class="tag ${st}">${TAG[st]}</span></div>
+        <p>${body}</p>
+        <button type="button" class="open" data-open="${id}" ${text ? '' : 'disabled'}>Read full report</button>
+      </article>`;
+    }).join('');
+  }
+
+  function renderRoom() {
+    if (state.view !== 'room') return;
+    renderProgress();
+    renderThread();
+    renderActivity();
+    renderRoomDecision();
+    renderRoomReports();
+  }
+
+  function setView(view) {
+    state.view = view;
+    document.body.classList.toggle('room-mode', view === 'room');
+    $('room').hidden = view !== 'room';
+    document.querySelectorAll('.view-toggle button').forEach((b) => {
+      const on = b.dataset.view === view;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on);
+    });
+    try { localStorage.setItem('ta-view', view); } catch {}
+    renderRoom();
   }
 
   // ---------- init ----------
@@ -350,10 +574,36 @@
       document.querySelectorAll('.range button').forEach((x) => x.classList.toggle('active', x === b));
       renderChart();
     });
-    $('history').addEventListener('click', (e) => {
+    ['history', 'room-history'].forEach((id) => $(id).addEventListener('click', (e) => {
       const b = e.target.closest('button[data-ticker]');
       if (b) openHistory(b.dataset.ticker, b.dataset.date);
+    }));
+    document.querySelector('.view-toggle').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-view]');
+      if (b) setView(b.dataset.view);
     });
+    document.querySelector('.pills').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-debate]');
+      if (b) { state.roomDebate = b.dataset.debate; renderThread(); }
+    });
+    $('thread').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-expand]');
+      if (!b) return;
+      const k = b.dataset.expand;
+      if (state.expanded.has(k)) state.expanded.delete(k); else state.expanded.add(k);
+      renderThread();
+    });
+    $('room-reports').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-open]');
+      if (!b) return;
+      state.tab = b.dataset.open;
+      setView('terminal');
+      renderReport();
+      document.querySelector('.reports').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    let saved = null;
+    try { saved = localStorage.getItem('ta-view'); } catch {}
+    setView(saved === 'room' ? 'room' : 'terminal');
     loadHistory();
     loadMarket($('ticker').value.trim().toUpperCase(), $('date').value, false);
   }
