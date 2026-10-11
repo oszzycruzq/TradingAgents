@@ -4,6 +4,12 @@ from .yfin_utils import *
 from .stockstats_utils import *
 from .googlenews_utils import *
 from .finnhub_utils import get_data_in_range
+from .bloomberg_utils import get_bloomberg_news, get_bloomberg_global_news
+from .wsj_utils import get_wsj_news, get_wsj_global_news
+from .yahoo_news_utils import get_yahoo_finance_news
+from .google_news_rss_utils import get_google_news_rss
+from .tradingview_utils import get_tradingview_summary_str
+from .sentiment_utils import analyze_articles_sentiment, parse_articles_from_news_str
 from dateutil.relativedelta import relativedelta
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -12,7 +18,6 @@ import os
 import pandas as pd
 from tqdm import tqdm
 import yfinance as yf
-from openai import OpenAI
 from .config import get_config, set_config, DATA_DIR
 
 
@@ -702,106 +707,146 @@ def get_YFin_data(
     return filtered_data
 
 
-def get_stock_news_openai(ticker, curr_date):
-    config = get_config()
-    client = OpenAI(base_url=config["backend_url"])
+def get_stock_news(ticker: str, curr_date: str) -> str:
+    """
+    Retrieve recent stock-specific news from Yahoo Finance, Bloomberg, and WSJ (MarketWatch).
+    Replaces the former OpenAI web-search based function.
+    """
+    look_back_days = 7
+    sections = []
 
-    response = client.responses.create(
-        model=config["quick_think_llm"],
-        input=[
-            {
-                "role": "system",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": f"Can you search Social Media for {ticker} from 7 days before {curr_date} to {curr_date}? Make sure you only get the data posted during that period.",
-                    }
-                ],
-            }
-        ],
-        text={"format": {"type": "text"}},
-        reasoning={},
-        tools=[
-            {
-                "type": "web_search_preview",
-                "user_location": {"type": "approximate"},
-                "search_context_size": "low",
-            }
-        ],
-        temperature=1,
-        max_output_tokens=4096,
-        top_p=1,
-        store=True,
-    )
+    yahoo = get_yahoo_finance_news(ticker, curr_date, look_back_days)
+    if yahoo:
+        sections.append(yahoo)
 
-    return response.output[1].content[0].text
+    bloomberg = get_bloomberg_news(ticker, curr_date, look_back_days)
+    if bloomberg:
+        sections.append(bloomberg)
+
+    wsj = get_wsj_news(ticker, curr_date, look_back_days)
+    if wsj:
+        sections.append(wsj)
+
+    if not sections:
+        return ""
+
+    return "\n\n---\n\n".join(sections)
 
 
-def get_global_news_openai(curr_date):
-    config = get_config()
-    client = OpenAI(base_url=config["backend_url"])
+def get_global_news(curr_date: str) -> str:
+    """
+    Retrieve global / macroeconomic news from Bloomberg and WSJ RSS feeds.
+    Replaces the former OpenAI web-search based function.
+    """
+    look_back_days = 7
+    sections = []
 
-    response = client.responses.create(
-        model=config["quick_think_llm"],
-        input=[
-            {
-                "role": "system",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": f"Can you search global or macroeconomics news from 7 days before {curr_date} to {curr_date} that would be informative for trading purposes? Make sure you only get the data posted during that period.",
-                    }
-                ],
-            }
-        ],
-        text={"format": {"type": "text"}},
-        reasoning={},
-        tools=[
-            {
-                "type": "web_search_preview",
-                "user_location": {"type": "approximate"},
-                "search_context_size": "low",
-            }
-        ],
-        temperature=1,
-        max_output_tokens=4096,
-        top_p=1,
-        store=True,
-    )
+    bloomberg = get_bloomberg_global_news(curr_date, look_back_days)
+    if bloomberg:
+        sections.append(bloomberg)
 
-    return response.output[1].content[0].text
+    wsj = get_wsj_global_news(curr_date, look_back_days)
+    if wsj:
+        sections.append(wsj)
+
+    if not sections:
+        return ""
+
+    return "\n\n---\n\n".join(sections)
 
 
-def get_fundamentals_openai(ticker, curr_date):
-    config = get_config()
-    client = OpenAI(base_url=config["backend_url"])
+def get_fundamentals_news(ticker: str, curr_date: str) -> str:
+    """
+    Retrieve fundamentals-related news coverage from Yahoo Finance, Bloomberg,
+    and WSJ (MarketWatch) for the past 30 days.
+    Replaces the former OpenAI web-search function.
+    """
+    look_back_days = 30
+    sections = []
 
-    response = client.responses.create(
-        model=config["quick_think_llm"],
-        input=[
-            {
-                "role": "system",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": f"Can you search Fundamental for discussions on {ticker} during of the month before {curr_date} to the month of {curr_date}. Make sure you only get the data posted during that period. List as a table, with PE/PS/Cash flow/ etc",
-                    }
-                ],
-            }
-        ],
-        text={"format": {"type": "text"}},
-        reasoning={},
-        tools=[
-            {
-                "type": "web_search_preview",
-                "user_location": {"type": "approximate"},
-                "search_context_size": "low",
-            }
-        ],
-        temperature=1,
-        max_output_tokens=4096,
-        top_p=1,
-        store=True,
-    )
+    yahoo = get_yahoo_finance_news(ticker, curr_date, look_back_days)
+    if yahoo:
+        sections.append(yahoo)
 
-    return response.output[1].content[0].text
+    bloomberg = get_bloomberg_news(ticker, curr_date, look_back_days)
+    if bloomberg:
+        sections.append(bloomberg)
+
+    wsj = get_wsj_news(ticker, curr_date, look_back_days)
+    if wsj:
+        sections.append(wsj)
+
+    if not sections:
+        return ""
+
+    return "\n\n---\n\n".join(sections)
+
+
+def get_sentiment_analysis(ticker: str, curr_date: str) -> str:
+    """
+    Aggregate news from Google News RSS, Yahoo Finance, Bloomberg, and WSJ,
+    then run Claude sentiment scoring on each article to produce a
+    bullish / bearish / neutral report.
+    """
+    look_back_days = 7
+    raw_sections = []
+
+    google = get_google_news_rss(ticker, curr_date, look_back_days)
+    if google:
+        raw_sections.append(google)
+
+    yahoo = get_yahoo_finance_news(ticker, curr_date, look_back_days)
+    if yahoo:
+        raw_sections.append(yahoo)
+
+    bloomberg = get_bloomberg_news(ticker, curr_date, look_back_days)
+    if bloomberg:
+        raw_sections.append(bloomberg)
+
+    wsj = get_wsj_news(ticker, curr_date, look_back_days)
+    if wsj:
+        raw_sections.append(wsj)
+
+    if not raw_sections:
+        return f"No news found for {ticker} around {curr_date}."
+
+    combined_news = "\n\n".join(raw_sections)
+    articles = parse_articles_from_news_str(combined_news)
+
+    if not articles:
+        return f"No parseable articles found for {ticker}."
+
+    report = analyze_articles_sentiment(ticker, articles)
+
+    lines = [
+        f"## Sentiment Analysis Report — {ticker.upper()} ({curr_date})",
+        "",
+        f"**Overall Sentiment:** {report['overall_sentiment'].upper()}",
+        f"**Score:** {report['overall_score']:+.3f}  (-1.0 = very bearish, +1.0 = very bullish)",
+        f"**Articles analyzed:** {len(report['articles'])}  "
+        f"({report['bullish_count']} bullish / "
+        f"{report['neutral_count']} neutral / "
+        f"{report['bearish_count']} bearish)",
+        "",
+        "### Article Breakdown",
+    ]
+
+    for art in report["articles"]:
+        emoji = {"bullish": "🟢", "bearish": "🔴", "neutral": "🟡"}.get(art["sentiment"], "⚪")
+        lines.append(
+            f"{emoji} **{art['sentiment'].upper()}** ({art['score']:+.2f}) | "
+            f"{art['title']} — {art['reason']}"
+        )
+
+    return "\n".join(lines)
+
+
+def get_tradingview_ta(ticker: str, interval: str = "1d") -> str:
+    """
+    Fetch TradingView technical analysis summary for a ticker.
+
+    Args:
+        ticker:   Stock ticker symbol, e.g. 'AAPL'.
+        interval: Timeframe — '1d' (default), '4h', '1h', '1w'.
+    """
+    return get_tradingview_summary_str(ticker, interval)

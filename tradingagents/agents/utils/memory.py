@@ -1,55 +1,44 @@
 import chromadb
 from chromadb.config import Settings
-from openai import OpenAI
+from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
 
 
 class FinancialSituationMemory:
     def __init__(self, name, config):
-        if config["backend_url"] == "http://localhost:11434/v1":
-            self.embedding = "nomic-embed-text"
-        else:
-            self.embedding = "text-embedding-3-small"
-        self.client = OpenAI(base_url=config["backend_url"])
+        # Chroma's built-in ONNX all-MiniLM-L6-v2 model: local, no API key
+        # and no PyTorch install required.
+        self._embed_fn = DefaultEmbeddingFunction()
         self.chroma_client = chromadb.Client(Settings(allow_reset=True))
-        self.situation_collection = self.chroma_client.create_collection(name=name)
+        self.situation_collection = self.chroma_client.get_or_create_collection(
+            name=name,
+            embedding_function=self._embed_fn,
+        )
 
     def get_embedding(self, text):
-        """Get OpenAI embedding for a text"""
-        
-        response = self.client.embeddings.create(
-            model=self.embedding, input=text
-        )
-        return response.data[0].embedding
+        """Get local sentence-transformer embedding for a text."""
+        return self._embed_fn([text])[0]
 
     def add_situations(self, situations_and_advice):
-        """Add financial situations and their corresponding advice. Parameter is a list of tuples (situation, rec)"""
-
-        situations = []
-        advice = []
-        ids = []
-        embeddings = []
-
+        """Add financial situations and their corresponding advice.
+        Parameter is a list of tuples (situation, rec)."""
+        situations, advice, ids = [], [], []
         offset = self.situation_collection.count()
 
         for i, (situation, recommendation) in enumerate(situations_and_advice):
             situations.append(situation)
             advice.append(recommendation)
             ids.append(str(offset + i))
-            embeddings.append(self.get_embedding(situation))
 
         self.situation_collection.add(
             documents=situations,
             metadatas=[{"recommendation": rec} for rec in advice],
-            embeddings=embeddings,
             ids=ids,
         )
 
     def get_memories(self, current_situation, n_matches=1):
-        """Find matching recommendations using OpenAI embeddings"""
-        query_embedding = self.get_embedding(current_situation)
-
+        """Find matching recommendations using local embeddings."""
         results = self.situation_collection.query(
-            query_embeddings=[query_embedding],
+            query_texts=[current_situation],
             n_results=n_matches,
             include=["metadatas", "documents", "distances"],
         )

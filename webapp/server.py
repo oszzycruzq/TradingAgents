@@ -1,0 +1,131 @@
+"""TradingAgents web UI server. Start with: python -m webapp"""
+
+import asyncio
+import json
+import re
+from datetime import date
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import market
+from .runs import ANALYSTS, PRESETS, RunManager, available_presets, list_history, load_history
+
+STATIC = Path(__file__).parent / "static"
+TICKER_RE = re.compile(r"^[A-Z0-9.\-^=]{1,15}$")
+
+app = FastAPI(title="TradingAgents")
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+runs = RunManager()
+
+
+def _check(ticker: str, trade_date: str) -> tuple[str, str]:
+    ticker = ticker.strip().upper()
+    if not TICKER_RE.match(ticker):
+        raise HTTPException(400, "Invalid ticker")
+    try:
+        parsed = date.fromisoformat(trade_date)
+    except ValueError:
+        raise HTTPException(400, "Date must be YYYY-MM-DD")
+    if parsed > date.today():
+        raise HTTPException(400, "Date can't be in the future")
+    return ticker, trade_date
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html")
+
+
+@app.get("/api/config")
+def config():
+    return {"presets": available_presets(), "analysts": ANALYSTS}
+
+
+@app.get("/api/quote")
+async def quote(ticker: str, date: str):
+    ticker, date = _check(ticker, date)
+    data = await run_in_threadpool(market.get_quote, ticker, date)
+    if not data:
+        raise HTTPException(404, f"No price data for {ticker}")
+    return data
+
+
+@app.get("/api/indicators")
+async def indicators(ticker: str, date: str):
+    ticker, date = _check(ticker, date)
+    return {"rows": await run_in_threadpool(market.get_indicators, ticker, date)}
+
+
+@app.get("/api/news")
+async def news(ticker: str, date: str, look_back: int = 7):
+    ticker, date = _check(ticker, date)
+    try:
+        report = await run_in_threadpool(market.get_news_sentiment, ticker, date, max(1, min(look_back, 30)))
+    except EnvironmentError as exc:
+        raise HTTPException(503, str(exc))
+    return report or {"articles": []}
+
+
+class RunRequest(BaseModel):
+    ticker: str
+    date: str
+    preset: str = "claude"
+    debate_rounds: int = Field(1, ge=1, le=3)
+    analysts: list[str] = Field(default_factory=lambda: list(ANALYSTS))
+
+
+@app.post("/api/runs")
+def start_run(req: RunRequest):
+    ticker, trade_date = _check(req.ticker, req.date)
+    if req.preset not in PRESETS:
+        raise HTTPException(400, "Unknown model preset")
+    preset = next(p for p in available_presets() if p["id"] == req.preset)
+    if not preset["available"]:
+        raise HTTPException(400, f"{preset['env']} is not set in .env")
+    analysts = [a for a in ANALYSTS if a in req.analysts]
+    if not analysts:
+        raise HTTPException(400, "Pick at least one analyst")
+    run = runs.start(ticker=ticker, trade_date=trade_date, preset=req.preset,
+                     debate_rounds=req.debate_rounds, analysts=analysts)
+    return {"id": run.id}
+
+
+@app.get("/api/runs/{run_id}/events")
+async def run_events(run_id: str):
+    run = runs.get(run_id)
+    if not run:
+        raise HTTPException(404, "Run not found")
+
+    async def stream():
+        index = 0
+        while True:
+            events = run.events_since(index)
+            for event in events:
+                yield f"data: {json.dumps(event)}\n\n"
+            index += len(events)
+            if run.finished and not run.events_since(index):
+                break
+            if not events:
+                yield ": keep-alive\n\n"
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/history")
+def history():
+    return {"items": list_history()}
+
+
+@app.get("/api/history/{ticker}/{trade_date}")
+def history_item(ticker: str, trade_date: str):
+    data = load_history(ticker, trade_date)
+    if not data:
+        raise HTTPException(404, "Saved run not found")
+    return data
