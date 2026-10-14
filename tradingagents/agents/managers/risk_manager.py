@@ -46,7 +46,7 @@ Focus on actionable insights and continuous improvement. Build on past lessons, 
         response = llm.invoke(prompt)
 
         new_risk_debate_state = {
-            "judge_decision": response.content,
+            "judge_decision": response.text(),
             "history": risk_debate_state["history"],
             "risky_history": risk_debate_state["risky_history"],
             "safe_history": risk_debate_state["safe_history"],
@@ -60,7 +60,7 @@ Focus on actionable insights and continuous improvement. Build on past lessons, 
 
         return {
             "risk_debate_state": new_risk_debate_state,
-            "final_trade_decision": response.content,
+            "final_trade_decision": response.text(),
         }
 
     return risk_manager_node

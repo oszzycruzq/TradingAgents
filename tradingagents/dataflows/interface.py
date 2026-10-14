@@ -308,7 +308,8 @@ def get_google_news(
         )
 
     if len(news_results) == 0:
-        return ""
+        # The HTML scraper is often blocked; fall back to the Google News RSS feed.
+        return get_google_news_rss(query.replace("+", " "), curr_date, look_back_days)
 
     return f"## {query} Google News, from {before} to {curr_date}:\n\n{news_str}"
 
@@ -709,11 +710,15 @@ def get_YFin_data(
 
 def get_stock_news(ticker: str, curr_date: str) -> str:
     """
-    Retrieve recent stock-specific news from Yahoo Finance, Bloomberg, and WSJ (MarketWatch).
+    Retrieve recent stock-specific news from Google News RSS, Yahoo Finance, Bloomberg, and WSJ (MarketWatch).
     Replaces the former OpenAI web-search based function.
     """
     look_back_days = 7
     sections = []
+
+    google = get_google_news_rss(ticker, curr_date, look_back_days)
+    if google:
+        sections.append(google)
 
     yahoo = get_yahoo_finance_news(ticker, curr_date, look_back_days)
     if yahoo:
@@ -757,12 +762,16 @@ def get_global_news(curr_date: str) -> str:
 
 def get_fundamentals_news(ticker: str, curr_date: str) -> str:
     """
-    Retrieve fundamentals-related news coverage from Yahoo Finance, Bloomberg,
-    and WSJ (MarketWatch) for the past 30 days.
+    Retrieve fundamentals-related news coverage from Google News RSS, Yahoo Finance,
+    Bloomberg, and WSJ (MarketWatch) for the past 30 days.
     Replaces the former OpenAI web-search function.
     """
     look_back_days = 30
     sections = []
+
+    google = get_google_news_rss(f"{ticker} earnings", curr_date, look_back_days)
+    if google:
+        sections.append(google)
 
     yahoo = get_yahoo_finance_news(ticker, curr_date, look_back_days)
     if yahoo:

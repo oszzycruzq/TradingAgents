@@ -35,7 +35,7 @@ Engage by questioning their optimism and emphasizing the potential downsides the
 
         response = llm.invoke(prompt)
 
-        argument = f"Safe Analyst: {response.content}"
+        argument = f"Safe Analyst: {response.text()}"
 
         new_risk_debate_state = {
             "history": history + "\n" + argument,

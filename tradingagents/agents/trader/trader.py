@@ -39,7 +39,7 @@ def create_trader(llm, memory):
 
         return {
             "messages": [result],
-            "trader_investment_plan": result.content,
+            "trader_investment_plan": result.text(),
             "sender": name,
         }
 

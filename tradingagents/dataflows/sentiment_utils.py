@@ -51,7 +51,7 @@ def _analyze_single(client: anthropic.Anthropic, ticker: str, title: str, snippe
     try:
         msg = client.messages.create(
             model="claude-haiku-5-5",
-            max_tokens=120,
+            max_tokens=1024,
             system=_SYSTEM_PROMPT,
             messages=[
                 {
@@ -62,7 +62,7 @@ def _analyze_single(client: anthropic.Anthropic, ticker: str, title: str, snippe
                 }
             ],
         )
-        raw = msg.content[0].text.strip()
+        raw = next(b.text for b in msg.content if b.type == "text").strip()
         # Strip markdown code fences if present
         if raw.startswith("```"):
             raw = raw.split("```")[1]
