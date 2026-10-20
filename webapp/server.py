@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import market
+from . import broker, market, trading
 from .runs import ANALYSTS, PRESETS, RunManager, available_presets, list_history, load_history
 
 STATIC = Path(__file__).parent / "static"
@@ -129,3 +129,53 @@ def history_item(ticker: str, trade_date: str):
     if not data:
         raise HTTPException(404, "Saved run not found")
     return data
+
+
+# ---------- paper trading ----------
+
+def _broker_call(fn, *args):
+    try:
+        return fn(*args)
+    except broker.BrokerError as exc:
+        raise HTTPException(503, str(exc))
+
+
+class TradeRequest(BaseModel):
+    ticker: str
+    date: str
+
+
+def _saved_decision(req: TradeRequest) -> tuple[str, str, str]:
+    """The decision always comes from the saved run on disk, never from the browser."""
+    ticker, trade_date = _check(req.ticker, req.date)
+    data = load_history(ticker, trade_date)
+    if not data:
+        raise HTTPException(404, "Run the analysis first: no saved run for this ticker and date")
+    return ticker, trade_date, data["decision"]
+
+
+@app.get("/api/paper")
+async def paper_summary():
+    if not broker.configured():
+        return {"configured": False}
+    return {"configured": True, **await run_in_threadpool(_broker_call, trading.summary)}
+
+
+@app.post("/api/paper/plan")
+async def paper_plan(req: TradeRequest):
+    return await run_in_threadpool(_broker_call, trading.plan, *_saved_decision(req))
+
+
+@app.post("/api/paper/execute")
+async def paper_execute(req: TradeRequest):
+    return await run_in_threadpool(_broker_call, trading.execute, *_saved_decision(req))
+
+
+@app.post("/api/paper/kill")
+async def paper_kill():
+    return await run_in_threadpool(_broker_call, trading.kill_switch)
+
+
+@app.post("/api/paper/resume")
+def paper_resume():
+    return trading.resume()

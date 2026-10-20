@@ -69,6 +69,29 @@
       </section>
     </div>
 
+    <section class="panel paper" aria-labelledby="paper-title">
+      <div class="paper-head">
+        <div id="paper-title" class="eyebrow">PAPER ACCOUNT · ALPACA</div>
+        <span id="paper-market" class="chip"></span>
+        <div class="paper-actions">
+          <button type="button" id="paper-refresh" class="ghost">REFRESH</button>
+          <button type="button" id="paper-kill" class="kill">KILL SWITCH</button>
+        </div>
+      </div>
+      <div id="paper-stats" class="paper-stats"></div>
+      <div id="paper-trade" class="paper-trade"></div>
+      <div class="paper-cols">
+        <div class="paper-table">
+          <div class="eyebrow">POSITIONS</div>
+          <table><thead><tr><th>Symbol</th><th>Qty</th><th>Avg</th><th>Last</th><th>Value</th><th>P&amp;L</th></tr></thead><tbody id="paper-positions"></tbody></table>
+        </div>
+        <div class="paper-table">
+          <div class="eyebrow">RECENT ORDERS · 7D</div>
+          <table><thead><tr><th>Time</th><th class="l">Symbol</th><th>Side</th><th>Qty</th><th>Type</th><th>Status</th></tr></thead><tbody id="paper-orders"></tbody></table>
+        </div>
+      </div>
+    </section>
+
     <section class="panel reports">
       <div class="tabs" role="tablist" id="tabs">
         <button role="tab" data-tab="market" class="active">MARKET</button>

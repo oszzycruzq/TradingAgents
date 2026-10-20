@@ -19,6 +19,8 @@
     view: 'terminal',
     roomDebate: 'research',
     expanded: new Set(),
+    paper: null,
+    plan: null,
   };
 
   // ---------- helpers ----------
@@ -277,6 +279,8 @@
     $('tool-calls').textContent = 'Tool calls 0';
     const chips = [ticker, date, presetLabel, `${rounds} round${rounds > 1 ? 's' : ''}`];
     renderDecision('pending', '', chips);
+    state.plan = null;
+    $('paper-trade').innerHTML = '';
     setRunning(true);
     loadMarket(ticker, date);
 
@@ -299,6 +303,8 @@
         state.tab = 'final';
         renderReport();
         loadHistory();
+        loadPlan(ticker, date);
+        loadPaper();
       } else if (ev.type === 'error') {
         es.close();
         setRunning(false);
@@ -345,7 +351,106 @@
       $('elapsed').textContent = 'Elapsed —';
       $('tool-calls').textContent = 'Tool calls —';
       loadMarket(ticker, date, false);
+      loadPlan(ticker, date);
     } catch (err) { showBanner(err.message); }
+  }
+
+  // ---------- paper trading ----------
+  const usd = (n) => `${n < 0 ? '-' : ''}$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const signed = (n) => `${n >= 0 ? '+' : '-'}${usd(Math.abs(n))}`;
+  const plTone = (n) => (n > 0 ? 'up' : n < 0 ? 'down' : 'muted');
+
+  async function loadPaper() {
+    let p;
+    try { p = await getJSON('/api/paper'); } catch (err) {
+      $('paper-stats').innerHTML = `<div class="stat"><span>ALPACA</span><b class="small">${escapeHtml(err.message)}</b></div>`;
+      return;
+    }
+    if (!p.configured) {
+      $('paper-stats').innerHTML = `<div class="stat"><span>NOT CONNECTED</span><b class="small">Add ALPACA_API_KEY and ALPACA_SECRET_KEY to .env and restart.</b></div>`;
+      $('paper-kill').hidden = true;
+      return;
+    }
+    state.paper = p;
+    const a = p.account;
+    const mk = $('paper-market');
+    mk.textContent = p.halted ? 'HALTED' : p.market_open ? 'MARKET OPEN' : 'MARKET CLOSED';
+    mk.className = `chip ${p.halted ? 'halted' : p.market_open ? 'open' : 'closed'}`;
+    const kill = $('paper-kill');
+    kill.hidden = false;
+    kill.textContent = p.halted ? 'RESUME TRADING' : 'KILL SWITCH';
+    kill.classList.toggle('resume', p.halted);
+
+    const lim = p.limits;
+    $('paper-stats').innerHTML = [
+      ['EQUITY', usd(a.equity), ''],
+      ["TODAY'S P&L", `${signed(a.day_pl)} (${a.day_pl_pct >= 0 ? '+' : ''}${a.day_pl_pct.toFixed(2)}%)`, plTone(a.day_pl)],
+      ['CASH', usd(a.cash), ''],
+      ['ORDERS TODAY', `${p.orders_today} / ${lim.MAX_ORDERS_PER_DAY}`, ''],
+      ['LIMITS', `${usd(lim.MAX_POSITION_USD).replace('.00', '')}/stock · stop ${lim.STOP_LOSS_PCT}%`, 'small'],
+    ].map(([k, v, cls]) => `<div class="stat"><span>${k}</span><b class="${cls}">${escapeHtml(v)}</b></div>`).join('');
+
+    $('paper-positions').innerHTML = p.positions.length
+      ? p.positions.map((x) => `<tr><td>${escapeHtml(x.symbol)}</td><td>${x.qty}</td><td>${x.avg_entry.toFixed(2)}</td><td>${x.price.toFixed(2)}</td><td>${usd(x.market_value)}</td>
+          <td class="${plTone(x.unrealized_pl)}">${signed(x.unrealized_pl)} (${x.unrealized_pl_pct.toFixed(1)}%)</td></tr>`).join('')
+      : `<tr><td colspan="6" class="empty">No open positions.</td></tr>`;
+
+    $('paper-orders').innerHTML = p.orders.length
+      ? p.orders.map((o) => {
+          const t = o.submitted_at ? new Date(o.submitted_at) : null;
+          const when = t ? `${t.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '—';
+          const px = o.filled_avg_price ? ` @ ${Number(o.filled_avg_price).toFixed(2)}` : o.stop_price ? ` stop ${Number(o.stop_price).toFixed(2)}` : o.limit_price ? ` lmt ${Number(o.limit_price).toFixed(2)}` : '';
+          return `<tr><td>${when}</td><td class="l">${escapeHtml(o.symbol)}</td><td class="${o.side === 'buy' ? 'up' : 'down'}">${escapeHtml(o.side.toUpperCase())}</td>
+            <td>${escapeHtml(o.qty || '')}</td><td>${escapeHtml(o.type)}${escapeHtml(px)}</td><td>${escapeHtml(o.status.replace(/_/g, ' '))}</td></tr>`;
+        }).join('')
+      : `<tr><td colspan="6" class="empty">No orders in the last 7 days.</td></tr>`;
+  }
+
+  async function loadPlan(ticker, date) {
+    const box = $('paper-trade');
+    box.innerHTML = `<div class="loading">Checking the paper order for ${escapeHtml(ticker)}…</div>`;
+    let p;
+    try {
+      p = await getJSON('/api/paper/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticker, date }) });
+    } catch (err) { box.innerHTML = `<p class="trade-note">${escapeHtml(err.message)}</p>`; return; }
+    state.plan = p;
+    let what;
+    if (p.action === 'buy') what = `BUY ${p.qty} ${p.ticker} ≈ ${usd(p.est_value)}`;
+    else if (p.action === 'sell') what = `SELL ${p.qty} ${p.ticker} ≈ ${usd(p.est_value)}`;
+    else what = `${p.decision} ${p.ticker} · no order`;
+    const exits = p.action === 'buy' ? `<span class="muted small">stop ${p.stop_price.toFixed(2)} · target ${p.take_profit.toFixed(2)}</span>` : '';
+    const button = p.action === 'none' ? '' : `<button type="button" class="place" id="paper-place" ${p.allowed ? '' : 'disabled'}>PLACE PAPER ORDER</button>`;
+    box.innerHTML = `
+      <div class="trade-line"><span class="eyebrow">AGENTS' ORDER · ${escapeHtml(p.trade_date)}</span><span class="what ${p.action === 'buy' ? 'up' : p.action === 'sell' ? 'down' : ''}">${escapeHtml(what)}</span>${exits}${button}</div>
+      ${p.checks.length ? `<ul class="checks">${p.checks.map((c) => `<li class="${c.ok ? '' : 'fail'}"><b>${c.ok ? '✓' : '✗'}</b><span>${escapeHtml(c.name)} <small>${escapeHtml(c.detail)}</small></span></li>`).join('')}</ul>` : ''}
+      ${p.reason ? `<p class="trade-note">${escapeHtml(p.reason)}</p>` : ''}`;
+  }
+
+  async function placeOrder() {
+    const p = state.plan;
+    if (!p || !p.allowed) return;
+    const msg = p.action === 'buy'
+      ? `Place a PAPER order to buy ${p.qty} ${p.ticker} at market (≈ ${usd(p.est_value)}), with a stop at ${p.stop_price.toFixed(2)} and a target at ${p.take_profit.toFixed(2)}?`
+      : `Place a PAPER order to sell all ${p.qty} ${p.ticker} at market (≈ ${usd(p.est_value)})?`;
+    if (!confirm(msg)) return;
+    $('paper-place').disabled = true;
+    try {
+      const res = await getJSON('/api/paper/execute', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticker: p.ticker, date: p.trade_date }) });
+      showBanner('');
+      $('paper-trade').innerHTML = `<p class="trade-note">Paper order sent: ${escapeHtml(res.order.side.toUpperCase())} ${escapeHtml(res.order.qty)} ${escapeHtml(res.order.symbol)} · status ${escapeHtml(res.order.status)}.</p>`;
+    } catch (err) { showBanner(err.message); loadPlan(p.ticker, p.trade_date); }
+    loadPaper();
+  }
+
+  async function toggleKill() {
+    const halted = state.paper && state.paper.halted;
+    if (!halted && !confirm('KILL SWITCH: halt trading, cancel every open order and close every position in the paper account?')) return;
+    try {
+      const res = await getJSON(halted ? '/api/paper/resume' : '/api/paper/kill', { method: 'POST' });
+      showBanner(res.errors && res.errors.length ? `Kill switch: ${res.errors.join('; ')}` : '');
+    } catch (err) { showBanner(err.message); }
+    await loadPaper();
+    if (state.plan) loadPlan(state.plan.ticker, state.plan.trade_date);
   }
 
   // ---------- agent room ----------
@@ -604,8 +709,13 @@
     let saved = null;
     try { saved = localStorage.getItem('ta-view'); } catch {}
     setView(saved === 'room' ? 'room' : 'terminal');
+    $('paper-refresh').addEventListener('click', () => { loadPaper(); if (state.plan) loadPlan(state.plan.ticker, state.plan.trade_date); });
+    $('paper-kill').addEventListener('click', toggleKill);
+    $('paper-trade').addEventListener('click', (e) => { if (e.target.closest('#paper-place')) placeOrder(); });
     loadHistory();
     loadMarket($('ticker').value.trim().toUpperCase(), $('date').value, false);
+    loadPaper();
+    setInterval(() => { if (!document.hidden) loadPaper(); }, 20000);
   }
 
   init();
