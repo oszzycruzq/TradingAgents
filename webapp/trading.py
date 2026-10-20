@@ -79,7 +79,7 @@ def _f(value) -> float:
         return 0.0
 
 
-def plan(ticker: str, trade_date: str, decision: str) -> dict:
+def plan(ticker: str, trade_date: str, decision: str | None) -> dict:
     """Work out the order for a decision and run every risk check. Places nothing."""
     lim = limits()
     checks = []
@@ -91,6 +91,12 @@ def plan(ticker: str, trade_date: str, decision: str) -> dict:
     result = {"ticker": ticker, "trade_date": trade_date, "decision": decision,
               "action": "none", "qty": 0, "price": None, "est_value": 0.0,
               "stop_price": None, "take_profit": None, "checks": checks, "allowed": False}
+
+    if decision not in ("BUY", "SELL", "HOLD"):
+        check("Decision is clear", False, "Couldn't read a single BUY, SELL or HOLD from the portfolio manager")
+        result["decision"] = "UNCLEAR"
+        result["reason"] = "The agents' final text doesn't state one clear decision, so no order will be placed."
+        return result
 
     if decision == "HOLD":
         result["reason"] = "The agents said HOLD, so there is nothing to trade."

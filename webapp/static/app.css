@@ -78,6 +78,7 @@ button, input, select { font: inherit; color: inherit; }
 .decision-word.buy { color: var(--bull); }
 .decision-word.sell { color: var(--bear); }
 .decision-word.hold { color: var(--text); }
+.decision-word.unclear { font-size: 40px; color: var(--accent); }
 .decision-word.pending { font-size: 32px; color: var(--accent); }
 .decision-summary { margin: 0; color: var(--text-2); line-height: 1.5; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }

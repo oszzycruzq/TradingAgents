@@ -58,15 +58,39 @@ def available_presets():
     ]
 
 
+_WORD = r"\b(buy|sell|hold)\b"
+
+
 def extract_decision(text: str) -> str | None:
-    """Pull BUY / SELL / HOLD out of the portfolio manager's text without an LLM call."""
+    """Pull BUY / SELL / HOLD out of the portfolio manager's text without an LLM call.
+
+    Returns None unless the text states one decision clearly. Callers must treat None
+    as "unclear", never as HOLD, because paper trading acts on this value.
+    """
     if not text:
         return None
-    m = re.findall(r"FINAL TRANSACTION PROPOSAL:\s*\**\s*(BUY|SELL|HOLD)", text, re.I)
-    if m:
-        return m[-1].upper()
-    m = re.findall(r"\b(BUY|SELL|HOLD)\b", text)
-    return m[-1].upper() if m else None
+    text = text.strip()
+    # A bare answer, e.g. from the signal-processing LLM: "SELL" or "**Sell**".
+    bare = re.fullmatch(r"[\s*#_`]*(buy|sell|hold)[\s*_`.!]*", text, re.I)
+    if bare:
+        return bare.group(1).upper()
+
+    found = [m.upper() for m in re.findall(r"FINAL TRANSACTION PROPOSAL:\s*\**\s*(BUY|SELL|HOLD)", text, re.I)]
+    if not found:
+        # The portfolio manager writes a line like "## Recommendation: **SELL**, meaning ..."
+        for line in re.findall(r"^.*\brecommendation\b\s*:.*$", text, re.I | re.M):
+            after = line.split(":", 1)[1]
+            bold = re.findall(r"\*\*\s*" + _WORD, after, re.I)
+            if bold:
+                found.append(bold[0].upper())
+                continue
+            words = {w.upper() for w in re.findall(_WORD, after, re.I)}
+            if words:
+                # "Sell, not Hold" names two decisions: too ambiguous to act on.
+                found.append(words.pop() if len(words) == 1 else None)
+    if not found or None in found or len(set(found)) > 1:
+        return None
+    return found[0]
 
 
 _SPEAKERS = {
@@ -227,8 +251,8 @@ class Run:
 
             ta.curr_state = final_state
             ta._log_state(self.trade_date, final_state)
-            decision = extract_decision(ta.process_signal(final_state["final_trade_decision"]))
-            decision = decision or extract_decision(final_state["final_trade_decision"]) or "HOLD"
+            # Read from the saved text, exactly as paper trading will, so the two always agree.
+            decision = extract_decision(final_state["final_trade_decision"])
             self.emit({"type": "done", "decision": decision, "tool_calls": len(seen_calls)})
         except Exception as exc:
             traceback.print_exc()
@@ -278,6 +302,6 @@ def load_history(ticker: str, trade_date: str) -> dict | None:
     return {
         "ticker": ticker,
         "date": trade_date,
-        "decision": extract_decision(data.get("final_trade_decision", "")) or "HOLD",
+        "decision": extract_decision(data.get("final_trade_decision", "")),  # None = unclear
         **view,
     }
