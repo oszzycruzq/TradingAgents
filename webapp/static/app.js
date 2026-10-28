@@ -21,6 +21,8 @@
     expanded: new Set(),
     paper: null,
     plan: null,
+    indicators: [],
+    tutor: { messages: [], busy: false, key: '' },
   };
 
   // ---------- helpers ----------
@@ -139,6 +141,7 @@
       b.classList.toggle('has-content', TAB_KEYS[b.dataset.tab].some((k) => r[k]));
     });
     renderRoom();
+    renderTutorContext();
   }
 
   // ---------- decision ----------
@@ -196,6 +199,7 @@
   // ---------- market data ----------
   async function loadMarket(ticker, date, withNews = true) {
     state.quote = null;
+    state.indicators = [];
     renderQuote();
     $('indicators').innerHTML = `<tr><td colspan="3" class="loading">Loading…</td></tr>`;
     $('news-list').innerHTML = withNews ? `<div class="loading">Scoring headlines…</div>` : `<div class="loading">Headlines are scored when you run an analysis.</div>`;
@@ -208,6 +212,7 @@
       .catch((e) => { $('q-ticker').textContent = ticker; $('q-asof').textContent = e.message; });
 
     getJSON(`/api/indicators?${qs}`).then(({ rows }) => {
+      state.indicators = rows;
       $('indicators').innerHTML = rows.length
         ? rows.map((r) => `<tr><td>${escapeHtml(r.name)}</td><td>${escapeHtml(r.value)}</td><td class="tone-${r.tone}">${escapeHtml(r.signal)}</td></tr>`).join('')
         : `<tr><td colspan="3" class="loading">Not enough price history.</td></tr>`;
@@ -650,6 +655,114 @@
     });
     try { localStorage.setItem('ta-view', view); } catch {}
     renderRoom();
+    renderTutorContext();
+  }
+
+  // ---------- tutor chat ----------
+  const TUTOR_SUGGEST = {
+    market: ['What do RSI and MACD mean here?', 'Is the price trend up or down?', 'What is a moving average?'],
+    social: ['What does sentiment mean?', 'Should social media move a stock price?'],
+    news: ['Which news here matters most?', 'How does news affect a stock price?'],
+    fundamentals: ['Explain the P/E ratio in this report', 'Is this company making money?', 'What is free cash flow?'],
+    debate: ['What are the bull and bear arguing about?', 'Who made the stronger case?'],
+    trader: ['What is the trader actually proposing?', 'What is a stop-loss?'],
+    risk: ['What are the biggest risks here?', 'Why do the risk analysts disagree?'],
+    final: ['Explain this decision like I am new to investing', 'What would change this decision?', 'How sure are the agents?'],
+    room: ['What are the bull and bear arguing about?', 'Who made the stronger case?', 'What happens after the debate?'],
+    empty: ['How does this app work?', 'What do BUY, SELL and HOLD mean?', 'What does each agent do?'],
+  };
+  const TAB_NAMES = { market: 'Market', social: 'Social', news: 'News', fundamentals: 'Fundamentals', debate: 'Bull / Bear', trader: 'Trader', risk: 'Risk', final: 'Final' };
+
+  const hasReports = () => Object.values(state.reports || {}).some((t) => t && String(t).trim());
+  const tutorKey = () => `${$('ticker').value.trim().toUpperCase()}|${$('date').value}`;
+
+  function tutorContext() {
+    const q = state.quote;
+    return {
+      ticker: $('ticker').value.trim().toUpperCase(),
+      date: $('date').value,
+      view: state.view,
+      tab: state.tab,
+      running: state.running,
+      decision: state.decision,
+      quote: q ? { last: q.last, change_pct: q.change_pct, as_of: q.as_of } : null,
+      indicators: state.indicators,
+      reports: state.reports,
+    };
+  }
+
+  function renderTutorContext() {
+    if ($('tutor').hidden) return;
+    const [ticker, date] = tutorKey().split('|');
+    const where = state.view === 'room' ? 'Agent Room' : `${TAB_NAMES[state.tab] || state.tab} tab`;
+    $('tutor-context').textContent = hasReports() ? `Looking at ${ticker} · ${date} · ${where}` : 'No analysis open yet';
+    const key = !hasReports() ? 'empty' : state.view === 'room' ? 'room' : state.tab;
+    $('tutor-suggest').innerHTML = state.tutor.messages.length > 1 ? '' : (TUTOR_SUGGEST[key] || [])
+      .map((s) => `<button type="button">${escapeHtml(s)}</button>`).join('');
+  }
+
+  function renderTutorLog(streamingText) {
+    const log = $('tutor-log');
+    const msgs = state.tutor.messages;
+    let html = msgs.map((m) => m.role === 'user'
+      ? `<div class="tutor-msg user">${escapeHtml(m.content)}</div>`
+      : `<div class="tutor-msg assistant md">${renderMarkdown(m.content)}</div>`).join('');
+    if (streamingText !== undefined) {
+      html += streamingText
+        ? `<div class="tutor-msg assistant md">${renderMarkdown(streamingText)}</div>`
+        : `<div class="tutor-msg assistant thinking">Thinking…</div>`;
+    }
+    if (!html) html = `<div class="tutor-empty">Ask anything about what you're looking at: a word you don't know, a number in a report, or why the agents decided what they did. The tutor reads the same reports you see.</div>`;
+    log.innerHTML = html;
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function setTutorOpen(open) {
+    $('tutor').hidden = !open;
+    $('tutor-open').setAttribute('aria-expanded', open);
+    if (open) { renderTutorContext(); renderTutorLog(); $('tutor-input').focus(); }
+  }
+
+  async function askTutor(question) {
+    question = question.trim();
+    if (!question || state.tutor.busy) return;
+    const key = tutorKey();
+    if (state.tutor.key && state.tutor.key !== key) state.tutor.messages = [];  // new stock or date: start fresh
+    state.tutor.key = key;
+    state.tutor.messages.push({ role: 'user', content: question });
+    state.tutor.busy = true;
+    $('tutor-send').disabled = true;
+    $('tutor-input').value = '';
+    renderTutorContext();
+    renderTutorLog('');
+
+    let answer = '';
+    try {
+      const res = await fetch('/api/tutor', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preset: $('preset').value, messages: state.tutor.messages, context: tutorContext() }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(typeof body.detail === 'string' ? body.detail : `Request failed (${res.status})`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        answer += decoder.decode(value, { stream: true });
+        renderTutorLog(answer);
+      }
+      answer += decoder.decode();
+    } catch (err) {
+      answer += `${answer ? '\n\n' : ''}*Couldn't reach the tutor: ${err.message}*`;
+    }
+    state.tutor.messages.push({ role: 'assistant', content: answer || '*No answer came back. Try again.*' });
+    state.tutor.busy = false;
+    $('tutor-send').disabled = false;
+    renderTutorLog();
+    renderTutorContext();
   }
 
   // ---------- init ----------
@@ -712,6 +825,15 @@
     $('paper-refresh').addEventListener('click', () => { loadPaper(); if (state.plan) loadPlan(state.plan.ticker, state.plan.trade_date); });
     $('paper-kill').addEventListener('click', toggleKill);
     $('paper-trade').addEventListener('click', (e) => { if (e.target.closest('#paper-place')) placeOrder(); });
+    $('tutor-open').addEventListener('click', () => setTutorOpen(true));
+    $('tutor-close').addEventListener('click', () => { setTutorOpen(false); $('tutor-open').focus(); });
+    $('tutor-clear').addEventListener('click', () => { if (!state.tutor.busy) { state.tutor.messages = []; renderTutorLog(); renderTutorContext(); } });
+    $('tutor-form').addEventListener('submit', (e) => { e.preventDefault(); askTutor($('tutor-input').value); });
+    $('tutor-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); askTutor($('tutor-input').value); }
+    });
+    $('tutor-suggest').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) askTutor(b.textContent); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('tutor').hidden) setTutorOpen(false); });
     loadHistory();
     loadMarket($('ticker').value.trim().toUpperCase(), $('date').value, false);
     loadPaper();

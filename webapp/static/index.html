@@ -152,6 +152,27 @@
     </div>
   </div>
 </div>
+<button type="button" id="tutor-open" class="tutor-fab" aria-controls="tutor" aria-expanded="false">
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+  ASK THE TUTOR
+</button>
+<section id="tutor" class="tutor" hidden aria-label="Ask the tutor">
+  <div class="tutor-head">
+    <div>
+      <div class="tutor-title">Ask the tutor</div>
+      <div id="tutor-context" class="tutor-context"></div>
+    </div>
+    <button type="button" id="tutor-clear" class="ghost small-btn" title="Start a new conversation">NEW</button>
+    <button type="button" id="tutor-close" class="ghost small-btn" aria-label="Close tutor">✕</button>
+  </div>
+  <div id="tutor-log" class="tutor-log" aria-live="polite"></div>
+  <div id="tutor-suggest" class="tutor-suggest"></div>
+  <form id="tutor-form" class="tutor-form">
+    <textarea id="tutor-input" rows="2" placeholder="Ask about anything on screen…" maxlength="2000"></textarea>
+    <button type="submit" id="tutor-send" class="run">SEND</button>
+  </form>
+  <div class="tutor-foot">For learning only. The agents and the tutor can both be wrong.</div>
+</section>
 <script src="/static/app.js"></script>
 </body>
 </html>

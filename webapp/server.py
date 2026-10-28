@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import broker, market, trading
-from .runs import ANALYSTS, PRESETS, RunManager, available_presets, list_history, load_history
+from .runs import ANALYSTS, PRESETS, RunManager, _error_message, available_presets, list_history, load_history
 
 STATIC = Path(__file__).parent / "static"
 TICKER_RE = re.compile(r"^[A-Z0-9.\-^=]{1,15}$")
@@ -129,6 +129,58 @@ def history_item(ticker: str, trade_date: str):
     if not data:
         raise HTTPException(404, "Saved run not found")
     return data
+
+
+# ---------- tutor chat ----------
+
+class ChatMessage(BaseModel):
+    role: str
+    content: str = Field(max_length=20000)
+
+
+class TutorRequest(BaseModel):
+    preset: str = "claude"
+    messages: list[ChatMessage] = Field(min_length=1, max_length=60)
+    # What the student is looking at; sent by the page, used only as prompt context.
+    context: dict = Field(default_factory=dict)
+
+
+def _tutor_llm(preset_id: str):
+    p = PRESETS[preset_id]
+    if p["provider"] == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+        return ChatAnthropic(model=p["quick"], base_url=p["backend_url"], max_tokens=2000)
+    if p["provider"] == "openai":
+        from langchain_openai import ChatOpenAI
+        return ChatOpenAI(model=p["quick"], base_url=p["backend_url"])
+    from langchain_google_genai import ChatGoogleGenerativeAI
+    return ChatGoogleGenerativeAI(model=p["quick"])
+
+
+@app.post("/api/tutor")
+def tutor(req: TutorRequest):
+    from tradingagents.teaching.tutor import build_messages, stream_answer
+
+    if req.preset not in PRESETS:
+        raise HTTPException(400, "Unknown model preset")
+    preset = next(p for p in available_presets() if p["id"] == req.preset)
+    if not preset["available"]:
+        raise HTTPException(400, f"{preset['env']} is not set in .env")
+    history = [m.model_dump() for m in req.messages]
+    try:
+        build_messages(req.context, history)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    llm = _tutor_llm(req.preset)
+
+    def answer():
+        try:
+            yield from stream_answer(llm, req.context, history)
+        except Exception as exc:
+            yield f"\n\n[The tutor hit an error: {_error_message(exc)}]"
+
+    return StreamingResponse(answer(), media_type="text/plain; charset=utf-8",
+                             headers={"Cache-Control": "no-cache"})
 
 
 # ---------- paper trading ----------
