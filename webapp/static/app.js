@@ -23,6 +23,7 @@
     plan: null,
     indicators: [],
     tutor: { messages: [], busy: false, key: '' },
+    strat: { loaded: false, builtin: [], mine: [], categories: [], selected: null, editing: null, error: '' },
   };
 
   // ---------- helpers ----------
@@ -647,7 +648,10 @@
   function setView(view) {
     state.view = view;
     document.body.classList.toggle('room-mode', view === 'room');
+    document.body.classList.toggle('strategies-mode', view === 'strategies');
     $('room').hidden = view !== 'room';
+    $('strategies').hidden = view !== 'strategies';
+    if (view === 'strategies' && !state.strat.loaded) loadStrategies();
     document.querySelectorAll('.view-toggle button').forEach((b) => {
       const on = b.dataset.view === view;
       b.classList.toggle('active', on);
@@ -656,6 +660,169 @@
     try { localStorage.setItem('ta-view', view); } catch {}
     renderRoom();
     renderTutorContext();
+  }
+
+  // ---------- strategies ----------
+  const selectedStrategy = () => {
+    const id = state.strat.selected;
+    return id ? [...state.strat.builtin, ...state.strat.mine].find((s) => s.id === id) || null : null;
+  };
+
+  async function loadStrategies() {
+    try {
+      const data = await getJSON('/api/strategies');
+      Object.assign(state.strat, { builtin: data.builtin, mine: data.mine, categories: data.categories, loaded: true, error: data.error || '' });
+      if (!selectedStrategy()) state.strat.selected = null;
+    } catch (err) { state.strat.error = `Couldn't load strategies: ${err.message}`; }
+    renderStrategies();
+  }
+
+  function stratItem(s) {
+    const meta = s.builtin ? `${s.category} · ${s.difficulty}` : `${s.category}${s.timeframe ? ` · ${s.timeframe}` : ''}`;
+    const on = s.id === state.strat.selected && !state.strat.editing;
+    return `<li><button type="button" data-strategy="${escapeHtml(s.id)}" class="${on ? 'active' : ''}" aria-current="${on}"><span class="s-name">${escapeHtml(s.name)}</span><span class="s-meta">${escapeHtml(meta)}</span></button></li>`;
+  }
+
+  const ruleList = (items) => (items && items.length ? `<ul>${items.map((r) => `<li>${escapeHtml(r)}</li>`).join('')}</ul>` : '<p>None written yet.</p>');
+
+  function strategyDoc(s) {
+    const text = (label, value, cls = '') => (value ? `<section class="${cls}"><h2>${label}</h2><p>${escapeHtml(value)}</p></section>` : '');
+    const tags = s.builtin
+      ? [s.category, s.timeframe].map((t) => `<span class="chip">${escapeHtml(t)}</span>`).join('') + `<span class="chip lvl-${escapeHtml(s.difficulty)}">${escapeHtml(s.difficulty)}</span>`
+      : [s.category, s.timeframe, 'My strategy'].filter(Boolean).map((t) => `<span class="chip">${escapeHtml(t)}</span>`).join('');
+    const actions = s.builtin
+      ? `<button type="button" class="primary" data-act="ask">ASK THE TUTOR ABOUT THIS</button>
+         <button type="button" class="ghost" data-act="copy">START MY OWN FROM THIS</button>`
+      : `<button type="button" class="primary" data-act="ask">ASK THE TUTOR TO REVIEW IT</button>
+         <button type="button" class="ghost" data-act="edit">EDIT</button>
+         <button type="button" class="danger" data-act="delete">DELETE</button>`;
+    return `<article class="strat-doc">
+      <div class="strat-tags">${tags}</div>
+      <h1>${escapeHtml(s.name)}</h1>
+      ${s.summary ? `<p class="lead">${escapeHtml(s.summary)}</p>` : ''}
+      ${text('HOW IT WORKS', s.how)}
+      <section><div class="strat-rules">
+        <div class="panel entry"><h2>WHEN TO BUY</h2>${ruleList(s.entry)}</div>
+        <div class="panel exit"><h2>WHEN TO SELL</h2>${ruleList(s.exit)}</div>
+        <div class="panel risk"><h2>MANAGING RISK</h2>${ruleList(s.risk)}</div>
+      </div></section>
+      ${s.good_when || s.bad_when ? `<section><div class="strat-when">
+        <div class="panel"><h2>WORKS WELL WHEN</h2><p>${escapeHtml(s.good_when || '')}</p></div>
+        <div class="panel"><h2>STRUGGLES WHEN</h2><p>${escapeHtml(s.bad_when || '')}</p></div>
+      </div></section>` : ''}
+      ${s.indicators && s.indicators.length ? text('WHAT IT LOOKS AT', s.indicators.join(' · ')) : ''}
+      ${s.example ? `<section><h2>EXAMPLE</h2><p class="strat-callout">${escapeHtml(s.example)}</p></section>` : ''}
+      ${text('IN TRADINGAGENTS', s.agents)}
+      ${text('MY NOTES', s.notes)}
+      <div class="strat-actions">${actions}</div>
+    </article>`;
+  }
+
+  function strategyForm(s) {
+    const isNew = !s.id;
+    const cats = state.strat.categories.map((c) => `<option ${c === (s.category || 'Other') ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
+    const lines = (items) => escapeHtml((items || []).join('\n'));
+    return `<form id="strat-form" class="strat-form" novalidate>
+      <h1>${isNew ? 'New strategy' : `Edit: ${escapeHtml(s.name)}`}</h1>
+      <label>NAME<input name="name" maxlength="80" required value="${escapeHtml(s.name || '')}" placeholder="e.g. Buy the dip in strong stocks"></label>
+      <div class="row2">
+        <label>TYPE<select name="category">${cats}</select></label>
+        <label>HOLDING PERIOD<input name="timeframe" maxlength="60" value="${escapeHtml(s.timeframe || '')}" placeholder="e.g. Days to weeks"></label>
+      </div>
+      <label>THE IDEA IN ONE OR TWO SENTENCES<textarea name="summary" maxlength="600" rows="2" placeholder="What are you betting on, and why should it work?">${escapeHtml(s.summary || '')}</textarea></label>
+      <label>WHEN TO BUY <span class="hint">One rule per line. Be specific enough that two people would act the same way.</span><textarea name="entry" rows="3" placeholder="RSI(14) drops below 30&#10;Price is above the 200-day SMA">${lines(s.entry)}</textarea></label>
+      <label>WHEN TO SELL <span class="hint">One rule per line. Include what you do if you're wrong, not just when you're right.</span><textarea name="exit" rows="3" placeholder="RSI climbs back above 50&#10;Price falls 8% below my buy price">${lines(s.exit)}</textarea></label>
+      <label>MANAGING RISK <span class="hint">How much of your money goes into one trade? Where is your stop-loss?</span><textarea name="risk" rows="3" placeholder="Never more than 5% of the account in one stock">${lines(s.risk)}</textarea></label>
+      <label>NOTES<textarea name="notes" maxlength="4000" rows="3" placeholder="Anything else: what you learned, questions to ask the tutor…">${escapeHtml(s.notes || '')}</textarea></label>
+      <div id="strat-error" class="error" role="alert"></div>
+      <div class="strat-actions">
+        <button type="submit" class="primary">${isNew ? 'SAVE STRATEGY' : 'SAVE CHANGES'}</button>
+        <button type="button" class="ghost" data-act="cancel">CANCEL</button>
+      </div>
+    </form>`;
+  }
+
+  function renderStrategies() {
+    const st = state.strat;
+    $('strat-builtin').innerHTML = st.builtin.map(stratItem).join('') || `<li class="empty">${st.loaded ? 'No lessons found.' : 'Loading…'}</li>`;
+    $('strat-mine').innerHTML = st.mine.map(stratItem).join('')
+      || `<li class="empty">${st.loaded ? "You haven't written one yet. Click + NEW, or open a lesson and start from it." : ''}</li>`;
+    const s = selectedStrategy();
+    let html;
+    if (st.editing) html = strategyForm(st.editing);
+    else if (s) html = strategyDoc(s);
+    else html = `<div class="strat-empty"><h1>Pick a strategy to learn</h1>
+      <p>Start with a <strong>Beginner</strong> lesson on the left. Each one explains the idea, the exact buy and sell rules, how to limit losses, and when it tends to work or fail.</p>
+      <p>When you're ready, write your own under <strong>My strategies</strong> and ask the tutor to review it.</p></div>`;
+    if (st.error) html = `<p class="strat-form"><span class="error">${escapeHtml(st.error)}</span></p>` + html;
+    $('strat-detail').innerHTML = html;
+    renderTutorContext();
+  }
+
+  function selectStrategy(id) {
+    state.strat.selected = id;
+    state.strat.editing = null;
+    renderStrategies();
+    // On narrow screens the detail sits below the list, so bring it into view.
+    if (matchMedia('(max-width: 700px)').matches) $('strat-detail').scrollIntoView({ block: 'start' });
+  }
+
+  function editStrategy(s) {
+    state.strat.editing = s;
+    renderStrategies();
+    $('strat-form').elements.name.focus();
+  }
+
+  async function saveStrategy(form) {
+    const f = form.elements;
+    const split = (v) => v.split('\n').map((x) => x.trim()).filter(Boolean);
+    const body = {
+      name: f.name.value, category: f.category.value, timeframe: f.timeframe.value, summary: f.summary.value,
+      entry: split(f.entry.value), exit: split(f.exit.value), risk: split(f.risk.value), notes: f.notes.value,
+    };
+    const id = state.strat.editing.id;
+    try {
+      const saved = await getJSON(id ? `/api/strategies/${id}` : '/api/strategies', {
+        method: id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+      state.strat.editing = null;
+      state.strat.selected = saved.id;
+      await loadStrategies();
+    } catch (err) { if ($('strat-error')) $('strat-error').textContent = err.message; }
+  }
+
+  async function deleteStrategy(button) {
+    if (!button.classList.contains('armed')) {
+      button.classList.add('armed');
+      button.textContent = 'CLICK AGAIN TO DELETE';
+      setTimeout(() => { if (button.isConnected) { button.classList.remove('armed'); button.textContent = 'DELETE'; } }, 4000);
+      return;
+    }
+    try {
+      await getJSON(`/api/strategies/${state.strat.selected}`, { method: 'DELETE' });
+      state.strat.selected = null;
+      await loadStrategies();
+    } catch (err) { state.strat.error = err.message; renderStrategies(); }
+  }
+
+  function onStrategyAction(e) {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const s = selectedStrategy();
+    switch (b.dataset.act) {
+      case 'ask':
+        setTutorOpen(true);
+        askTutor(s.builtin
+          ? `Explain the "${s.name}" strategy to me with a simple example.`
+          : `Review my strategy "${s.name}": what is good about it, what is missing, and how could I test it safely?`);
+        break;
+      case 'copy':
+        editStrategy({ name: `${s.name} (my version)`, category: s.category, timeframe: s.timeframe, summary: s.summary, entry: s.entry, exit: s.exit, risk: s.risk, notes: '' });
+        break;
+      case 'edit': editStrategy(s); break;
+      case 'delete': deleteStrategy(b); break;
+      case 'cancel': state.strat.editing = null; renderStrategies(); break;
+    }
   }
 
   // ---------- tutor chat ----------
@@ -670,6 +837,9 @@
     final: ['Explain this decision like I am new to investing', 'What would change this decision?', 'How sure are the agents?'],
     room: ['What are the bull and bear arguing about?', 'Who made the stronger case?', 'What happens after the debate?'],
     empty: ['How does this app work?', 'What do BUY, SELL and HOLD mean?', 'What does each agent do?'],
+    strategies: ['Which strategy suits a beginner?', 'Trend following vs mean reversion: what is the difference?', 'Why do strategies need exit rules?'],
+    lesson: ['Explain this with a simple example', 'What could go wrong with this strategy?', 'Would this fit the stock I analysed?'],
+    mine: ['Review my strategy: what is missing?', 'How could I test this before using real money?', 'Is my risk rule strong enough?'],
   };
   const TAB_NAMES = { market: 'Market', social: 'Social', news: 'News', fundamentals: 'Fundamentals', debate: 'Bull / Bear', trader: 'Trader', risk: 'Risk', final: 'Final' };
 
@@ -688,15 +858,23 @@
       quote: q ? { last: q.last, change_pct: q.change_pct, as_of: q.as_of } : null,
       indicators: state.indicators,
       reports: state.reports,
+      strategy: state.view === 'strategies' ? selectedStrategy() : null,
     };
   }
 
   function renderTutorContext() {
     if ($('tutor').hidden) return;
     const [ticker, date] = tutorKey().split('|');
-    const where = state.view === 'room' ? 'Agent Room' : `${TAB_NAMES[state.tab] || state.tab} tab`;
-    $('tutor-context').textContent = hasReports() ? `Looking at ${ticker} · ${date} · ${where}` : 'No analysis open yet';
-    const key = !hasReports() ? 'empty' : state.view === 'room' ? 'room' : state.tab;
+    let key;
+    if (state.view === 'strategies') {
+      const s = selectedStrategy();
+      $('tutor-context').textContent = s ? `Looking at Strategies · ${s.name}` : 'Looking at the Strategy library';
+      key = !s ? 'strategies' : s.builtin ? 'lesson' : 'mine';
+    } else {
+      const where = state.view === 'room' ? 'Agent Room' : `${TAB_NAMES[state.tab] || state.tab} tab`;
+      $('tutor-context').textContent = hasReports() ? `Looking at ${ticker} · ${date} · ${where}` : 'No analysis open yet';
+      key = !hasReports() ? 'empty' : state.view === 'room' ? 'room' : state.tab;
+    }
     $('tutor-suggest').innerHTML = state.tutor.messages.length > 1 ? '' : (TUTOR_SUGGEST[key] || [])
       .map((s) => `<button type="button">${escapeHtml(s)}</button>`).join('');
   }
@@ -821,10 +999,17 @@
     });
     let saved = null;
     try { saved = localStorage.getItem('ta-view'); } catch {}
-    setView(saved === 'room' ? 'room' : 'terminal');
+    setView(['room', 'strategies'].includes(saved) ? saved : 'terminal');
     $('paper-refresh').addEventListener('click', () => { loadPaper(); if (state.plan) loadPlan(state.plan.ticker, state.plan.trade_date); });
     $('paper-kill').addEventListener('click', toggleKill);
     $('paper-trade').addEventListener('click', (e) => { if (e.target.closest('#paper-place')) placeOrder(); });
+    ['strat-builtin', 'strat-mine'].forEach((id) => $(id).addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-strategy]');
+      if (b) selectStrategy(b.dataset.strategy);
+    }));
+    $('strat-new').addEventListener('click', () => editStrategy({ category: 'Other' }));
+    $('strat-detail').addEventListener('click', onStrategyAction);
+    $('strat-detail').addEventListener('submit', (e) => { e.preventDefault(); saveStrategy(e.target); });
     $('tutor-open').addEventListener('click', () => setTutorOpen(true));
     $('tutor-close').addEventListener('click', () => { setTutorOpen(false); $('tutor-open').focus(); });
     $('tutor-clear').addEventListener('click', () => { if (!state.tutor.busy) { state.tutor.messages = []; renderTutorLog(); renderTutorContext(); } });

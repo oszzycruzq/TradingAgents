@@ -19,6 +19,7 @@
   <div class="view-toggle" role="group" aria-label="View">
     <button type="button" data-view="terminal" class="active" aria-pressed="true">TERMINAL</button>
     <button type="button" data-view="room" aria-pressed="false">AGENT ROOM</button>
+    <button type="button" data-view="strategies" aria-pressed="false">STRATEGIES</button>
   </div>
   <form id="run-form" class="controls">
     <label class="field"><span>TICKER</span><input id="ticker" value="NVDA" autocomplete="off" spellcheck="false" maxlength="15" required></label>
@@ -152,6 +153,23 @@
     </div>
   </div>
 </div>
+<div id="strategies" class="strategies" hidden>
+  <aside class="strat-list">
+    <div class="strat-intro">
+      <div class="eyebrow">STRATEGY LIBRARY</div>
+      <p>A strategy is a set of rules for when to buy, when to sell, and how much you're willing to lose. Learn the classics, then write your own.</p>
+    </div>
+    <div class="strat-group-head"><div class="eyebrow">LESSONS</div></div>
+    <ul id="strat-builtin" class="strat-items"></ul>
+    <div class="strat-group-head">
+      <div class="eyebrow">MY STRATEGIES</div>
+      <button type="button" id="strat-new" class="ghost small-btn">+ NEW</button>
+    </div>
+    <ul id="strat-mine" class="strat-items"></ul>
+  </aside>
+  <main id="strat-detail" class="strat-detail" aria-live="polite"></main>
+</div>
+
 <button type="button" id="tutor-open" class="tutor-fab" aria-controls="tutor" aria-expanded="false">
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
   ASK THE TUTOR

@@ -1,7 +1,7 @@
 """Ask-the-tutor chat: answers a student's questions about the run they are looking at.
 
-The tutor only sees what the student sees (reports, decision, quote, indicators, current tab),
-so its answers stay grounded in this run. One LLM call per question; nothing is saved.
+The tutor only sees what the student sees (reports, decision, quote, indicators, current tab,
+or the strategy open on the Strategies page), so its answers stay grounded in the screen. One LLM call per question; nothing is saved.
 """
 
 from .glossary import GLOSSARY, detect_terms
@@ -54,6 +54,8 @@ How to answer:
 - Ground your answer in the run below. Quote or point to the specific report when you use it. If the answer is not \
 in the run, say so plainly, then give general background and label it as general.
 - Be honest that the agents can be wrong, and point out weak or one-sided reasoning when you see it.
+- On the Strategies page, teach the strategy on screen. When the student wrote it, review it like a coach: say \
+what is clear, what is missing (exit rules, a stop-loss, position size) and how they could test it on paper first.
 - This is a learning tool and a simulation. Do not tell the student what to do with their own money.
 - Where it helps, end with one short question that checks their understanding or invites them to look at something \
 on screen."""
@@ -66,8 +68,12 @@ def _clip(text: str, limit: int) -> str:
 
 def _screen(ctx: dict) -> str:
     lines = [f"Stock: {ctx.get('ticker') or 'unknown'}   Analysis date: {ctx.get('date') or 'unknown'}"]
-    view = "Agent Room (debate view)" if ctx.get("view") == "room" else "Terminal"
+    view = {"room": "Agent Room (debate view)", "strategies": "Strategies page"}.get(ctx.get("view"), "Terminal")
     lines.append(f"View: {view}")
+    if ctx.get("view") == "strategies":
+        strategy = _strategy(ctx.get("strategy"))
+        lines.append("Strategy open on screen:\n" + strategy if strategy else "No strategy is open; the student sees the list.")
+        return "\n".join(lines)
     tab = ctx.get("tab")
     if tab in TAB_LABEL and ctx.get("view") != "room":
         lines.append(f"Open tab: {TAB_LABEL[tab]}")
@@ -85,6 +91,24 @@ def _screen(ctx: dict) -> str:
         lines.append("Indicator table: " + "; ".join(
             f"{r.get('name')} {r.get('value')} ({r.get('signal')})" for r in rows[:8]))
     return "\n".join(lines)
+
+
+def _strategy(strategy) -> str:
+    if not isinstance(strategy, dict) or not strategy.get("name"):
+        return ""
+    who = "a built-in lesson from the app" if strategy.get("builtin") else "written by the student (they may want feedback)"
+    lines = [f"Name: {strategy['name']} ({who})"]
+    for key, label in (("category", "Type"), ("difficulty", "Level"), ("timeframe", "Holding period"),
+                       ("summary", "Summary"), ("how", "How it works"), ("good_when", "Works well when"),
+                       ("bad_when", "Struggles when"), ("example", "Example"), ("agents", "Related agents"),
+                       ("notes", "Student's notes")):
+        if isinstance(strategy.get(key), str) and strategy[key].strip():
+            lines.append(f"{label}: {strategy[key].strip()}")
+    for key, label in (("entry", "Entry rules"), ("exit", "Exit rules"), ("risk", "Risk rules"), ("indicators", "Uses")):
+        items = [i for i in strategy.get(key) or [] if isinstance(i, str) and i.strip()]
+        if items:
+            lines.append(f"{label}: " + "; ".join(items))
+    return _clip("\n".join(lines), 8000)
 
 
 def _reports(ctx: dict) -> str:
@@ -108,9 +132,12 @@ def _reports(ctx: dict) -> str:
 
 
 def _glossary_hints(ctx: dict) -> str:
-    reports = ctx.get("reports") or {}
-    tab = ctx.get("tab")
-    text = "\n".join(reports.get(k) or "" for k in TAB_REPORTS.get(tab, [tab]) if isinstance(reports.get(k), str))
+    if ctx.get("view") == "strategies":
+        text = _strategy(ctx.get("strategy"))
+    else:
+        reports = ctx.get("reports") or {}
+        tab = ctx.get("tab")
+        text = "\n".join(reports.get(k) or "" for k in TAB_REPORTS.get(tab, [tab]) if isinstance(reports.get(k), str))
     keys = detect_terms(text)[:15]
     if not keys:
         return ""

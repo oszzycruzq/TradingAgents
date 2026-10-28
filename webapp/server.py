@@ -131,6 +131,64 @@ def history_item(ticker: str, trade_date: str):
     return data
 
 
+# ---------- strategies ----------
+
+STRATEGY_ID_RE = re.compile(r"^[a-f0-9]{10}$")
+
+
+class StrategyRequest(BaseModel):
+    name: str = ""
+    category: str = ""
+    timeframe: str = ""
+    summary: str = ""
+    entry: list[str] = Field(default_factory=list)
+    exit: list[str] = Field(default_factory=list)
+    risk: list[str] = Field(default_factory=list)
+    notes: str = ""
+
+
+@app.get("/api/strategies")
+def strategies_list():
+    from tradingagents.teaching.strategies import CATEGORIES, builtin_strategies, load_user_strategies
+    try:
+        mine = load_user_strategies()
+    except (ValueError, OSError):
+        mine, error = [], "Your saved strategies file couldn't be read. It will be set aside when you save a new one."
+    else:
+        error = None
+    return {"builtin": builtin_strategies(), "mine": mine, "categories": CATEGORIES, "error": error}
+
+
+def _strategy_save(req: StrategyRequest, strategy_id: str | None):
+    from tradingagents.teaching.strategies import save_user_strategy
+    try:
+        return save_user_strategy(req.model_dump(), strategy_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    except KeyError:
+        raise HTTPException(404, "Strategy not found")
+
+
+@app.post("/api/strategies")
+def strategies_create(req: StrategyRequest):
+    return _strategy_save(req, None)
+
+
+@app.put("/api/strategies/{strategy_id}")
+def strategies_update(strategy_id: str, req: StrategyRequest):
+    if not STRATEGY_ID_RE.match(strategy_id):
+        raise HTTPException(404, "Strategy not found")
+    return _strategy_save(req, strategy_id)
+
+
+@app.delete("/api/strategies/{strategy_id}")
+def strategies_delete(strategy_id: str):
+    from tradingagents.teaching.strategies import delete_user_strategy
+    if not STRATEGY_ID_RE.match(strategy_id) or not delete_user_strategy(strategy_id):
+        raise HTTPException(404, "Strategy not found")
+    return {"deleted": strategy_id}
+
+
 # ---------- tutor chat ----------
 
 class ChatMessage(BaseModel):
