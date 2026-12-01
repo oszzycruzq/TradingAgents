@@ -68,8 +68,12 @@ def _clip(text: str, limit: int) -> str:
 
 def _screen(ctx: dict) -> str:
     lines = [f"Stock: {ctx.get('ticker') or 'unknown'}   Analysis date: {ctx.get('date') or 'unknown'}"]
-    view = {"room": "Agent Room (debate view)", "strategies": "Strategies page"}.get(ctx.get("view"), "Terminal")
+    view = {"room": "Agent Room (debate view)", "strategies": "Strategies page",
+            "scorecard": "Scorecard page (how past decisions turned out)"}.get(ctx.get("view"), "Terminal")
     lines.append(f"View: {view}")
+    if ctx.get("view") == "scorecard":
+        lines.append(_scorecard(ctx.get("scorecard")))
+        return "\n".join(lines)
     if ctx.get("view") == "strategies":
         strategy = _strategy(ctx.get("strategy"))
         lines.append("Strategy open on screen:\n" + strategy if strategy else "No strategy is open; the student sees the list.")
@@ -111,6 +115,32 @@ def _strategy(strategy) -> str:
     return _clip("\n".join(lines), 8000)
 
 
+def _scorecard(sc) -> str:
+    if not isinstance(sc, dict) or not isinstance(sc.get("decisions"), list):
+        return "The scorecard hasn't loaded."
+    bench = sc.get("benchmark") or "SPY"
+    lines = [f"Each BUY counts as right if the stock beat {bench} over the period, each SELL if it lagged {bench}. "
+             "HOLD and unclear calls are not graded. Edge = how far the call beat (or lost to) the benchmark."]
+    for h, s in (sc.get("summary") or {}).items():
+        if isinstance(s, dict) and s.get("graded"):
+            lines.append(f"After {h} trading days: {s['hits']} of {s['graded']} right ({s['hit_rate']}%), "
+                         f"average edge {s['avg_edge_pct']:+}%")
+        else:
+            lines.append(f"After {h} trading days: nothing graded yet")
+    lines.append("Decisions:")
+    for d in sc["decisions"][:40]:
+        if not isinstance(d, dict):
+            continue
+        row = f"- {d.get('date')} {d.get('ticker')} {d.get('decision')}"
+        if d.get("error"):
+            row += f": {d['error']}"
+        for h, r in (d.get("results") or {}).items():
+            if isinstance(r, dict) and not r.get("pending"):
+                row += f"; {h}d stock {r.get('stock_pct')}% vs {bench} {r.get('bench_pct')}%"
+        lines.append(row)
+    return _clip("\n".join(lines), 8000)
+
+
 def _reports(ctx: dict) -> str:
     reports = ctx.get("reports") or {}
     tab = ctx.get("tab")
@@ -134,6 +164,8 @@ def _reports(ctx: dict) -> str:
 def _glossary_hints(ctx: dict) -> str:
     if ctx.get("view") == "strategies":
         text = _strategy(ctx.get("strategy"))
+    elif ctx.get("view") == "scorecard":
+        return ""
     else:
         reports = ctx.get("reports") or {}
         tab = ctx.get("tab")

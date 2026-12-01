@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import broker, market, trading
+from . import broker, market, scorecard, trading
 from .runs import ANALYSTS, PRESETS, RunManager, _error_message, available_presets, list_history, load_history
 
 STATIC = Path(__file__).parent / "static"
@@ -187,6 +187,13 @@ def strategies_delete(strategy_id: str):
     if not STRATEGY_ID_RE.match(strategy_id) or not delete_user_strategy(strategy_id):
         raise HTTPException(404, "Strategy not found")
     return {"deleted": strategy_id}
+
+
+# ---------- scorecard ----------
+
+@app.get("/api/scorecard")
+async def scorecard_view():
+    return await run_in_threadpool(scorecard.build)
 
 
 # ---------- tutor chat ----------

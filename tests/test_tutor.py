@@ -17,6 +17,22 @@ CTX = {
 }
 
 
+class ScorecardContextTest(unittest.TestCase):
+    def test_scorecard_on_screen(self):
+        sc = {"benchmark": "SPY",
+              "summary": {"5": {"graded": 2, "hits": 1, "hit_rate": 50.0, "avg_edge_pct": -0.4}, "60": {"graded": 0}},
+              "decisions": [{"date": "2026-10-13", "ticker": "NVDA", "decision": "SELL",
+                             "results": {"5": {"pending": False, "stock_pct": 3.1, "bench_pct": 1.0}, "60": {"pending": True}}},
+                            {"date": "2026-10-13", "ticker": "APPLE", "decision": "BUY", "error": "No price data for APPLE"}]}
+        system = build_messages({**CTX, "view": "scorecard", "scorecard": sc}, [{"role": "user", "content": "q"}])[0][1]
+        for text in ("View: Scorecard page", "After 5 trading days: 1 of 2 right (50.0%), average edge -0.4%",
+                     "After 60 trading days: nothing graded yet", "- 2026-10-13 NVDA SELL; 5d stock 3.1% vs SPY 1.0%",
+                     "APPLE BUY: No price data for APPLE"):
+            self.assertIn(text, system)
+        self.assertNotIn("Open tab:", system)
+        self.assertNotIn("# App glossary", system)
+
+
 class BuildMessagesTest(unittest.TestCase):
     def test_screen_context_and_reports(self):
         msgs = build_messages(CTX, [{"role": "user", "content": "What is P/E?"}])

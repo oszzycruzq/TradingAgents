@@ -24,6 +24,7 @@
     indicators: [],
     tutor: { messages: [], busy: false, key: '' },
     strat: { loaded: false, builtin: [], mine: [], categories: [], selected: null, editing: null, error: '' },
+    score: { data: null, loading: false, error: '' },
   };
 
   // ---------- helpers ----------
@@ -649,9 +650,12 @@
     state.view = view;
     document.body.classList.toggle('room-mode', view === 'room');
     document.body.classList.toggle('strategies-mode', view === 'strategies');
+    document.body.classList.toggle('scorecard-mode', view === 'scorecard');
     $('room').hidden = view !== 'room';
     $('strategies').hidden = view !== 'strategies';
+    $('scorecard').hidden = view !== 'scorecard';
     if (view === 'strategies' && !state.strat.loaded) loadStrategies();
+    if (view === 'scorecard' && !state.score.data && !state.score.loading) loadScorecard();
     document.querySelectorAll('.view-toggle button').forEach((b) => {
       const on = b.dataset.view === view;
       b.classList.toggle('active', on);
@@ -825,6 +829,67 @@
     }
   }
 
+  // ---------- scorecard ----------
+  async function loadScorecard() {
+    state.score.loading = true;
+    state.score.error = '';
+    $('score-refresh').disabled = true;
+    renderScorecard();
+    try { state.score.data = await getJSON('/api/scorecard'); } catch (err) { state.score.error = `Couldn't load the scorecard: ${err.message}`; }
+    state.score.loading = false;
+    $('score-refresh').disabled = false;
+    renderScorecard();
+  }
+
+  const pct = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(1)}%`;
+
+  function scoreCell(d, h, bench) {
+    const r = d.results && d.results[h];
+    if (!r) return '<td class="muted">—</td>';
+    if (r.pending) return `<td class="muted">waiting (${r.days_so_far} of ${h})</td>`;
+    const moves = `${d.ticker} ${pct(r.stock_pct)}, ${bench} ${pct(r.bench_pct)} (to ${r.exit_date})`;
+    if (r.hit === null) return `<td class="muted" title="${escapeHtml(moves)}">not graded · ${pct(r.stock_pct)}</td>`;
+    return `<td class="${r.hit ? 'hit' : 'miss'}" title="${escapeHtml(moves)}">${r.hit ? '✓' : '✗'} ${pct(r.edge_pct)}</td>`;
+  }
+
+  function renderScorecard() {
+    const { data, loading, error } = state.score;
+    if (!data) {
+      $('score-tiles').innerHTML = '';
+      $('score-warn').hidden = !error;
+      $('score-warn').textContent = error;
+      $('score-rows').innerHTML = `<tr><td colspan="7" class="empty">${loading ? 'Checking prices…' : ''}</td></tr>`;
+      renderTutorContext();
+      return;
+    }
+    const bench = data.benchmark;
+    $('score-tiles').innerHTML = data.horizons.map((h) => {
+      const s = data.summary[h];
+      const body = s.graded
+        ? `<div class="big ${s.hit_rate >= 50 ? 'hit' : 'miss'}">${s.hits} of ${s.graded} right</div>
+           <div class="sub">${s.hit_rate}% · average edge vs ${escapeHtml(bench)} <span class="${s.avg_edge_pct >= 0 ? 'hit' : 'miss'}">${pct(s.avg_edge_pct)}</span></div>`
+        : '<div class="big muted">—</div><div class="sub">No graded calls yet. Not enough days have passed.</div>';
+      return `<div class="panel"><div class="eyebrow">AFTER ${h} TRADING DAYS</div>${body}</div>`;
+    }).join('');
+
+    const graded = Math.max(0, ...data.horizons.map((h) => data.summary[h].graded));
+    const warn = error || (graded < data.min_graded
+      ? `Only ${graded} graded call${graded === 1 ? '' : 's'} so far. With fewer than ${data.min_graded}, a good or bad score is mostly luck. Keep running analyses (and paper trades) and check back.`
+      : '');
+    $('score-warn').hidden = !warn;
+    $('score-warn').textContent = warn;
+
+    $('score-rows').innerHTML = data.decisions.map((d) => {
+      const head = `<td>${escapeHtml(d.date)}</td>
+        <td><button type="button" data-ticker="${escapeHtml(d.ticker)}" data-date="${escapeHtml(d.date)}" title="Open this run">${escapeHtml(d.ticker)}</button></td>
+        <td class="call-${escapeHtml(d.decision)}">${escapeHtml(d.decision)}</td>
+        <td>${d.paper_order ? 'Placed' : '<span class="muted">—</span>'}</td>`;
+      if (d.error) return `<tr>${head}<td colspan="3" class="err">${escapeHtml(d.error)}</td></tr>`;
+      return `<tr>${head}${data.horizons.map((h) => scoreCell(d, h, bench)).join('')}</tr>`;
+    }).join('') || '<tr><td colspan="7" class="empty">No saved runs yet. Run an analysis and it will appear here.</td></tr>';
+    renderTutorContext();
+  }
+
   // ---------- tutor chat ----------
   const TUTOR_SUGGEST = {
     market: ['What do RSI and MACD mean here?', 'Is the price trend up or down?', 'What is a moving average?'],
@@ -840,6 +905,7 @@
     strategies: ['Which strategy suits a beginner?', 'Trend following vs mean reversion: what is the difference?', 'Why do strategies need exit rules?'],
     lesson: ['Explain this with a simple example', 'What could go wrong with this strategy?', 'Would this fit the stock I analysed?'],
     mine: ['Review my strategy: what is missing?', 'How could I test this before using real money?', 'Is my risk rule strong enough?'],
+    scorecard: ['How do I read this scorecard?', 'Why compare with SPY instead of just profit?', 'How many calls before this means anything?'],
   };
   const TAB_NAMES = { market: 'Market', social: 'Social', news: 'News', fundamentals: 'Fundamentals', debate: 'Bull / Bear', trader: 'Trader', risk: 'Risk', final: 'Final' };
 
@@ -859,6 +925,7 @@
       indicators: state.indicators,
       reports: state.reports,
       strategy: state.view === 'strategies' ? selectedStrategy() : null,
+      scorecard: state.view === 'scorecard' ? state.score.data : null,
     };
   }
 
@@ -866,7 +933,10 @@
     if ($('tutor').hidden) return;
     const [ticker, date] = tutorKey().split('|');
     let key;
-    if (state.view === 'strategies') {
+    if (state.view === 'scorecard') {
+      $('tutor-context').textContent = 'Looking at the Scorecard';
+      key = 'scorecard';
+    } else if (state.view === 'strategies') {
       const s = selectedStrategy();
       $('tutor-context').textContent = s ? `Looking at Strategies · ${s.name}` : 'Looking at the Strategy library';
       key = !s ? 'strategies' : s.builtin ? 'lesson' : 'mine';
@@ -999,7 +1069,7 @@
     });
     let saved = null;
     try { saved = localStorage.getItem('ta-view'); } catch {}
-    setView(['room', 'strategies'].includes(saved) ? saved : 'terminal');
+    setView(['room', 'strategies', 'scorecard'].includes(saved) ? saved : 'terminal');
     $('paper-refresh').addEventListener('click', () => { loadPaper(); if (state.plan) loadPlan(state.plan.ticker, state.plan.trade_date); });
     $('paper-kill').addEventListener('click', toggleKill);
     $('paper-trade').addEventListener('click', (e) => { if (e.target.closest('#paper-place')) placeOrder(); });
@@ -1008,6 +1078,13 @@
       if (b) selectStrategy(b.dataset.strategy);
     }));
     $('strat-new').addEventListener('click', () => editStrategy({ category: 'Other' }));
+    $('score-refresh').addEventListener('click', loadScorecard);
+    $('score-rows').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-ticker]');
+      if (!b) return;
+      setView('terminal');
+      openHistory(b.dataset.ticker, b.dataset.date);
+    });
     $('strat-detail').addEventListener('click', onStrategyAction);
     $('strat-detail').addEventListener('submit', (e) => { e.preventDefault(); saveStrategy(e.target); });
     $('tutor-open').addEventListener('click', () => setTutorOpen(true));

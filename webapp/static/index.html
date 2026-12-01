@@ -20,6 +20,7 @@
     <button type="button" data-view="terminal" class="active" aria-pressed="true">TERMINAL</button>
     <button type="button" data-view="room" aria-pressed="false">AGENT ROOM</button>
     <button type="button" data-view="strategies" aria-pressed="false">STRATEGIES</button>
+    <button type="button" data-view="scorecard" aria-pressed="false">SCORECARD</button>
   </div>
   <form id="run-form" class="controls">
     <label class="field"><span>TICKER</span><input id="ticker" value="NVDA" autocomplete="off" spellcheck="false" maxlength="15" required></label>
@@ -169,6 +170,29 @@
   </aside>
   <main id="strat-detail" class="strat-detail" aria-live="polite"></main>
 </div>
+
+<section id="scorecard" class="scorecard" aria-labelledby="score-title" hidden>
+  <div class="score-head">
+    <div>
+      <div class="eyebrow">SCORECARD</div>
+      <h1 id="score-title">How good are the agents' calls?</h1>
+      <p>Every saved decision is checked against what the price did next, compared with simply holding <strong>SPY</strong>
+        (a fund that tracks the S&amp;P 500). A <strong>BUY</strong> counts as right if the stock beat SPY; a <strong>SELL</strong>
+        if it did worse than SPY. <strong>HOLD</strong> is shown but not graded. The starting price is the close on the analysis date.</p>
+    </div>
+    <button type="button" id="score-refresh" class="ghost small-btn">REFRESH</button>
+  </div>
+  <div id="score-warn" class="score-warn" hidden></div>
+  <div id="score-tiles" class="score-tiles"></div>
+  <div class="panel score-table">
+    <table>
+      <thead><tr><th>DATE</th><th>STOCK</th><th>CALL</th><th>PAPER ORDER</th><th>AFTER 5 DAYS</th><th>AFTER 20 DAYS</th><th>AFTER 60 DAYS</th></tr></thead>
+      <tbody id="score-rows"></tbody>
+    </table>
+  </div>
+  <p class="score-foot">Days are trading days. Each cell shows the edge: how far the call beat (+) or lost to (−) SPY. Hover for the stock's and SPY's own moves.
+    Past results on a handful of calls say little about the future.</p>
+</section>
 
 <button type="button" id="tutor-open" class="tutor-fab" aria-controls="tutor" aria-expanded="false">
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
