@@ -306,7 +306,7 @@
         es.close();
         setRunning(false);
         $('elapsed').textContent = `Elapsed ${fmtTime(ev.elapsed)}`;
-        renderDecision(ev.decision || 'UNCLEAR', state.reports.final, chips);
+        renderDecision(ev.decision || 'UNCLEAR', state.reports.final, ev.rating ? [...chips, `Rating: ${ev.rating}`] : chips);
         state.tab = 'final';
         renderReport();
         loadHistory();
@@ -354,7 +354,8 @@
       state.tab = 'final';
       renderStages(data.stages, Object.keys(ANALYST_NAMES).filter((a) => data.reports[a]));
       renderReport();
-      renderDecision(data.decision || 'UNCLEAR', data.reports.final, [ticker, date, 'Saved run']);
+      renderDecision(data.decision || 'UNCLEAR', data.reports.final,
+        [ticker, date, 'Saved run', ...(data.rating ? [`Rating: ${data.rating}`] : [])]);
       $('elapsed').textContent = 'Elapsed —';
       $('tool-calls').textContent = 'Tool calls —';
       loadMarket(ticker, date, false);

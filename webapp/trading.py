@@ -79,7 +79,11 @@ def _f(value) -> float:
         return 0.0
 
 
-def plan(ticker: str, trade_date: str, decision: str | None) -> dict:
+# 5-tier ratings that lean a way without being a clear Buy or Sell. Never traded.
+LEAN_RATINGS = ("Overweight", "Underweight")
+
+
+def plan(ticker: str, trade_date: str, decision: str | None, rating: str | None = None) -> dict:
     """Work out the order for a decision and run every risk check. Places nothing."""
     lim = limits()
     checks = []
@@ -88,9 +92,15 @@ def plan(ticker: str, trade_date: str, decision: str | None) -> dict:
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
         return ok
 
-    result = {"ticker": ticker, "trade_date": trade_date, "decision": decision,
+    result = {"ticker": ticker, "trade_date": trade_date, "decision": decision, "rating": rating,
               "action": "none", "qty": 0, "price": None, "est_value": 0.0,
               "stop_price": None, "take_profit": None, "checks": checks, "allowed": False}
+
+    if rating in LEAN_RATINGS:
+        check("Decision is a clear Buy or Sell", False, f"The portfolio manager rated it {rating}")
+        result["reason"] = (f"The agents rated {ticker} {rating}: a lean, not a clear Buy or Sell, "
+                            "so no order will be placed.")
+        return result
 
     if decision not in ("BUY", "SELL", "HOLD"):
         check("Decision is clear", False, "Couldn't read a single BUY, SELL or HOLD from the portfolio manager")
@@ -160,9 +170,9 @@ def plan(ticker: str, trade_date: str, decision: str | None) -> dict:
     return result
 
 
-def execute(ticker: str, trade_date: str, decision: str) -> dict:
+def execute(ticker: str, trade_date: str, decision: str, rating: str | None = None) -> dict:
     """Re-run the checks right before sending, then place the paper order."""
-    p = plan(ticker, trade_date, decision)
+    p = plan(ticker, trade_date, decision, rating)
     if not p["allowed"]:
         _log({"event": "blocked", "ticker": ticker, "trade_date": trade_date, "decision": decision,
               "reason": p.get("reason")})

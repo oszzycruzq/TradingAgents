@@ -5,13 +5,12 @@ stock beat SPY, a SELL is right if it lagged SPY. HOLD and unclear decisions are
 but not graded. Entry is the close on the analysis date, the last price the agents saw.
 """
 
-import json
 from datetime import date, datetime, timedelta
 
 import pandas as pd
 
 from . import trading
-from .runs import RESULTS_ROOT, extract_decision
+from .runs import RESULTS_ROOT, read_saved_run, saved_decision
 
 HORIZONS = (5, 20, 60)  # trading days after the analysis date
 BENCHMARK = "SPY"
@@ -24,11 +23,11 @@ def saved_decisions(root=RESULTS_ROOT) -> list[dict]:
         ticker = path.parts[-3]
         trade_date = path.stem.replace("full_states_log_", "")
         try:
-            data = json.loads(path.read_text(encoding="utf-8")).get(trade_date) or {}
+            data = read_saved_run(path, trade_date) or {}
         except (OSError, ValueError):
             continue
-        rows.append({"ticker": ticker, "date": trade_date,
-                     "decision": extract_decision(data.get("final_trade_decision", "")) or "UNCLEAR"})
+        decision, rating = saved_decision(data)
+        rows.append({"ticker": ticker, "date": trade_date, "decision": decision or "UNCLEAR", "rating": rating})
     rows.sort(key=lambda r: (r["date"], r["ticker"]), reverse=True)
     return rows
 
@@ -42,7 +41,8 @@ def yahoo_closes(ticker: str, start: str) -> pd.DataFrame:
                                    end=(date.today() + timedelta(days=1)).isoformat(), auto_adjust=True)
     if df.empty:
         return pd.DataFrame(columns=["Date", "Close"])
-    df = df.reset_index()
+    # yfinance 1.x can return today's unfinished bar with no close.
+    df = df.dropna(subset=["Close"]).reset_index()
     df["Date"] = pd.to_datetime(df["Date"]).dt.tz_localize(None).dt.normalize()
     return df[["Date", "Close"]]
 
