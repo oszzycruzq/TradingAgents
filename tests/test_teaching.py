@@ -80,6 +80,10 @@ class PredictionTest(unittest.TestCase):
         self.assertEqual(desk_decision("HOLD", ""), "HOLD")
         self.assertEqual(desk_decision("", "...FINAL TRANSACTION PROPOSAL: **SELL**"), "SELL")
         self.assertIsNone(desk_decision("I think buy", "no proposal here"))
+        # Upstream 0.7 signals are 5-tier ratings; a lean counts in its direction.
+        self.assertEqual(desk_decision("Overweight", ""), "BUY")
+        self.assertEqual(desk_decision("Underweight", ""), "SELL")
+        self.assertIsNone(desk_decision("REVIEW", ""))
 
     def test_parse_comparison_good_and_bad(self):
         raw = 'Sure! {"reports": [{"analyst": "Market", "stance": "supports", "key_point": "Uptrend."}], "tip": "Check RSI."}'

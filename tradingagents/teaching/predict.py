@@ -31,9 +31,25 @@ def parse_call(text: str) -> str | None:
     return m.group(1).upper() if m else None
 
 
+# The Portfolio Manager rates on a 5-tier scale. For the student's BUY / HOLD / SELL
+# comparison a lean counts in its direction; REVIEW (no readable rating) is no call.
+RATING_TO_CALL = {
+    "buy": "BUY",
+    "overweight": "BUY",
+    "hold": "HOLD",
+    "underweight": "SELL",
+    "sell": "SELL",
+}
+
+
+def rating_call(rating: str | None) -> str | None:
+    """'Buy' / 'Overweight' -> 'BUY', 'Hold' -> 'HOLD', 'Underweight' / 'Sell' -> 'SELL'. Else None."""
+    return RATING_TO_CALL.get(str(rating or "").strip().strip("*").lower())
+
+
 def desk_decision(signal: str, final_trade_decision: str) -> str | None:
-    """The agents' BUY/HOLD/SELL. Uses the processed signal, then the PM's own wording. None if unclear."""
-    call = parse_call(signal)
+    """The agents' BUY/HOLD/SELL. Uses the rating (or a bare call), then the PM's own wording. None if unclear."""
+    call = rating_call(signal) or parse_call(signal)
     if call:
         return call
     found = {

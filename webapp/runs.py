@@ -9,32 +9,35 @@ import traceback
 import uuid
 from pathlib import Path
 
+from tradingagents.agents.rating import RATING_REVIEW, RATINGS_5_TIER
 from tradingagents.default_config import DEFAULT_CONFIG
+from tradingagents.teaching.predict import rating_call
 
 # Model presets offered in the UI. `env` is the API key the provider needs.
+# backend_url None lets each provider client use its own default endpoint.
 PRESETS = {
     "claude": {
         "label": "Claude Opus + Sonnet",
-        "provider": "anthropic", "backend_url": "https://api.anthropic.com/",
+        "provider": "anthropic", "backend_url": None,
         "deep": "claude-opus-5-5", "quick": "claude-sonnet-5-5",
         "env": "ANTHROPIC_API_KEY",
     },
     "claude-fast": {
         "label": "Claude Sonnet + Haiku",
-        "provider": "anthropic", "backend_url": "https://api.anthropic.com/",
+        "provider": "anthropic", "backend_url": None,
         "deep": "claude-sonnet-5-5", "quick": "claude-haiku-5-5",
         "env": "ANTHROPIC_API_KEY",
     },
     "openai": {
-        "label": "OpenAI o4-mini + GPT-4o-mini",
-        "provider": "openai", "backend_url": "https://api.openai.com/v1",
-        "deep": "o4-mini", "quick": "gpt-4o-mini",
+        "label": "OpenAI GPT-6 Sol + Luna",
+        "provider": "openai", "backend_url": None,
+        "deep": "gpt-6-sol", "quick": "gpt-6-luna",
         "env": "OPENAI_API_KEY",
     },
     "google": {
-        "label": "Gemini 2.5 Pro + 2.0 Flash",
-        "provider": "google", "backend_url": "https://generativelanguage.googleapis.com/v1",
-        "deep": "gemini-2.5-pro-preview-06-05", "quick": "gemini-2.0-flash",
+        "label": "Gemini 3.1 Pro + 3.8 Flash",
+        "provider": "google", "backend_url": None,
+        "deep": "gemini-3.1-pro-preview", "quick": "gemini-3.8-flash",
         "env": "GOOGLE_API_KEY",
     },
 }
@@ -48,7 +51,9 @@ ANALYST_REPORT_KEY = {
 }
 ANALYST_LABEL = {"market": "Market", "social": "Social", "news": "News", "fundamentals": "Fundamentals"}
 
-RESULTS_ROOT = Path("eval_results")
+# Where the web UI saves and reads its runs. Kept at ./eval_results (not the
+# upstream default ~/.tradingagents/logs) so runs saved before the upgrade still load.
+RESULTS_ROOT = Path(os.getenv("TRADINGAGENTS_RESULTS_DIR") or "eval_results")
 
 
 def available_presets():
@@ -95,7 +100,9 @@ def extract_decision(text: str) -> str | None:
 
 _SPEAKERS = {
     "Bull Analyst": "bull", "Bear Analyst": "bear",
-    "Risky Analyst": "aggressive", "Safe Analyst": "conservative", "Neutral Analyst": "neutral",
+    "Aggressive Analyst": "aggressive", "Conservative Analyst": "conservative", "Neutral Analyst": "neutral",
+    # Names in runs saved before the upstream 0.7 upgrade.
+    "Risky Analyst": "aggressive", "Safe Analyst": "conservative",
 }
 _SPEAKER_RE = re.compile(r"(?:^|\n)(" + "|".join(_SPEAKERS) + r"):\s*")
 
@@ -113,6 +120,32 @@ def split_debate(history: str) -> list[dict]:
     ]
 
 
+def saved_decision(data: dict) -> tuple[str | None, str | None]:
+    """A saved run's (decision, rating). decision is BUY / SELL / HOLD, or None when unclear.
+
+    Runs from upstream 0.7+ carry the Portfolio Manager's 5-tier ``final_rating``;
+    a lean (Overweight / Underweight) counts in its direction, REVIEW is unclear.
+    Older runs have no rating and are read from the decision text, strictly.
+    """
+    rating = data.get("final_rating")
+    if rating:
+        if rating not in RATINGS_5_TIER:
+            return None, RATING_REVIEW
+        return rating_call(rating), rating
+    return extract_decision(data.get("final_trade_decision", "")), None
+
+
+def read_saved_run(path: Path, trade_date: str) -> dict | None:
+    """Load a full_states_log file. Older runs nest the state under the date; 0.7+ runs don't."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        return None
+    nested = raw.get(trade_date)
+    if isinstance(nested, dict):
+        return nested
+    return raw if "final_trade_decision" in raw else None
+
+
 def state_to_view(state: dict, analysts: list[str]) -> dict:
     """Convert a (possibly partial) graph state into pipeline statuses and report texts."""
     debate = state.get("investment_debate_state") or {}
@@ -120,19 +153,18 @@ def state_to_view(state: dict, analysts: list[str]) -> dict:
     reports = {a: state.get(ANALYST_REPORT_KEY[a]) or "" for a in analysts}
     analysts_done = all(reports.values())
 
-    judge = debate.get("judge_decision") or ""
-    trader = state.get("trader_investment_plan") or ""
+    judge = state.get("investment_plan") or debate.get("judge_decision") or ""
+    trader = state.get("trader_investment_plan") or state.get("trader_investment_decision") or ""
     final = state.get("final_trade_decision") or ""
 
     def st(done, running):
         return "done" if done else "running" if running else "queued"
 
-    # Analysts run one after another in the selected order.
-    analyst_rows, prior_done = [], True
-    for a in analysts:
-        done = bool(reports[a])
-        analyst_rows.append({"id": a, "name": ANALYST_LABEL[a], "status": st(done, prior_done and not done)})
-        prior_done = done
+    # Analysts run in parallel: each is working until its report is filed.
+    analyst_rows = [
+        {"id": a, "name": ANALYST_LABEL[a], "status": st(bool(reports[a]), not reports[a])}
+        for a in analysts
+    ]
 
     debating = analysts_done and not judge
     risk_active = bool(trader) and not final
@@ -164,8 +196,8 @@ def state_to_view(state: dict, analysts: list[str]) -> dict:
             "bear": debate.get("bear_history") or "",
             "research_manager": judge,
             "trader": trader,
-            "aggressive": risk.get("risky_history") or "",
-            "conservative": risk.get("safe_history") or "",
+            "aggressive": risk.get("aggressive_history") or risk.get("risky_history") or "",
+            "conservative": risk.get("conservative_history") or risk.get("safe_history") or "",
             "neutral": risk.get("neutral_history") or "",
             "final": final,
         },
@@ -223,37 +255,41 @@ class Run:
                 "quick_think_llm": p["quick"],
                 "max_debate_rounds": self.debate_rounds,
                 "max_risk_discuss_rounds": self.debate_rounds,
-                "online_tools": True,
+                "results_dir": str(RESULTS_ROOT),
             })
             self.emit({"type": "status", "message": "Starting agents"})
             ta = TradingAgentsGraph(selected_analysts=self.analysts, config=config)
-            ta.ticker = self.ticker
 
-            init_state = ta.propagator.create_initial_state(self.ticker, self.trade_date)
+            init_state = ta.create_run_state(self.ticker, self.trade_date)
             args = ta.propagator.get_graph_args()
 
             seen_calls: set[str] = set()
             last_view = None
-            final_state = None
-            for chunk in ta.graph.stream(init_state, **args):
-                final_state = chunk
-                for msg in chunk.get("messages", []):
+            # stream_run yields each analyst's report as it is filed and the run's
+            # full state after each top-level step; merge them into one picture.
+            final_state: dict = {}
+            for messages, state in ta.stream_run(init_state, **args):
+                for msg in messages:
                     for call in getattr(msg, "tool_calls", None) or []:
                         seen_calls.add(call.get("id") or repr(call))
-                view = state_to_view(chunk, self.analysts)
+                if state:
+                    final_state.update(state)
+                view = state_to_view(final_state, self.analysts)
                 key = json.dumps(view, sort_keys=True)
                 if key != last_view:
                     last_view = key
                     self.emit({"type": "state", "tool_calls": len(seen_calls), **view})
 
-            if final_state is None:
-                raise RuntimeError("The agent graph produced no output.")
+            if not final_state.get("final_trade_decision"):
+                raise RuntimeError("The agent graph finished without a final decision.")
 
-            ta.curr_state = final_state
-            ta._log_state(self.trade_date, final_state)
-            # Read from the saved text, exactly as paper trading will, so the two always agree.
-            decision = extract_decision(final_state["final_trade_decision"])
-            self.emit({"type": "done", "decision": decision, "tool_calls": len(seen_calls)})
+            # Saves the state log (read back by history, the scorecard and paper
+            # trading) and adds the decision to the memory log for later reflection.
+            ta.record_decision(self.ticker, self.trade_date, final_state)
+            # Read from the saved run, exactly as paper trading will, so the two always agree.
+            saved = load_history(self.ticker, self.trade_date) or {}
+            self.emit({"type": "done", "decision": saved.get("decision"), "rating": saved.get("rating"),
+                       "tool_calls": len(seen_calls)})
         except Exception as exc:
             traceback.print_exc()
             self.emit({"type": "error", "message": _error_message(exc)})
@@ -293,15 +329,16 @@ def load_history(ticker: str, trade_date: str) -> dict | None:
     path = RESULTS_ROOT / ticker / "TradingAgentsStrategy_logs" / f"full_states_log_{trade_date}.json"
     if not path.exists():
         return None
-    data = json.loads(path.read_text(encoding="utf-8")).get(trade_date)
+    data = read_saved_run(path, trade_date)
     if not data:
         return None
-    state = {**data, "trader_investment_plan": data.get("trader_investment_decision", "")}
     analysts = [a for a in ANALYSTS if data.get(ANALYST_REPORT_KEY[a])]
-    view = state_to_view(state, analysts or ANALYSTS)
+    view = state_to_view(data, analysts or ANALYSTS)
+    decision, rating = saved_decision(data)
     return {
         "ticker": ticker,
         "date": trade_date,
-        "decision": extract_decision(data.get("final_trade_decision", "")),  # None = unclear
+        "decision": decision,  # None = unclear
+        "rating": rating,      # 5-tier rating, REVIEW, or None for runs saved before 0.7
         **view,
     }

@@ -1,11 +1,6 @@
-# TradingAgents/graph/propagation.py
+from typing import Any
 
-from typing import Dict, Any
-from tradingagents.agents.utils.agent_states import (
-    AgentState,
-    InvestDebateState,
-    RiskDebateState,
-)
+from tradingagents.agents.state import InvestDebateState, RiskDebateState
 
 
 class Propagator:
@@ -16,21 +11,49 @@ class Propagator:
         self.max_recur_limit = max_recur_limit
 
     def create_initial_state(
-        self, company_name: str, trade_date: str
-    ) -> Dict[str, Any]:
-        """Create the initial state for the agent graph."""
+        self,
+        company_name: str,
+        trade_date: str,
+        asset_type: str = "stock",
+        past_context: str = "",
+        instrument_context: str = "",
+        portfolio_context: str = "",
+    ) -> dict[str, Any]:
+        """Create the initial state for the agent graph.
+
+        ``instrument_context`` is the deterministic ticker-identity string
+        resolved once at run start (see
+        ``TradingAgentsGraph.resolve_instrument_context``). When empty, agents
+        fall back to ticker-only context via
+        ``get_instrument_context_from_state``.
+        """
         return {
             "messages": [("human", company_name)],
             "company_of_interest": company_name,
+            "asset_type": asset_type,
+            "instrument_context": instrument_context,
             "trade_date": str(trade_date),
+            "past_context": past_context,
+            "memory_note": "",
+            "portfolio_context": portfolio_context,
             "investment_debate_state": InvestDebateState(
-                {"history": "", "current_response": "", "count": 0}
+                {
+                    "bull_history": "",
+                    "bear_history": "",
+                    "history": "",
+                    "current_response": "",
+                    "count": 0,
+                }
             ),
             "risk_debate_state": RiskDebateState(
                 {
+                    "aggressive_history": "",
+                    "conservative_history": "",
+                    "neutral_history": "",
                     "history": "",
-                    "current_risky_response": "",
-                    "current_safe_response": "",
+                    "latest_speaker": "",
+                    "current_aggressive_response": "",
+                    "current_conservative_response": "",
                     "current_neutral_response": "",
                     "count": 0,
                 }
@@ -41,9 +64,17 @@ class Propagator:
             "news_report": "",
         }
 
-    def get_graph_args(self) -> Dict[str, Any]:
-        """Get arguments for the graph invocation."""
+    def get_graph_args(self, callbacks: list | None = None) -> dict[str, Any]:
+        """Get arguments for the graph invocation.
+
+        Args:
+            callbacks: Optional list of callback handlers for tool execution tracking.
+                       Note: LLM callbacks are handled separately via LLM constructor.
+        """
+        config = {"recursion_limit": self.max_recur_limit}
+        if callbacks:
+            config["callbacks"] = callbacks
         return {
             "stream_mode": "values",
-            "config": {"recursion_limit": self.max_recur_limit},
+            "config": config,
         }

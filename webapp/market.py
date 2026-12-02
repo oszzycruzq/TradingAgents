@@ -42,7 +42,8 @@ def _history(ticker: str, end_date: str) -> pd.DataFrame:
         )
         if df.empty:
             return df
-        df = df.reset_index()
+        # yfinance 1.x can return today's unfinished bar with volume but no prices.
+        df = df.dropna(subset=["Close"]).reset_index()
         df["Date"] = pd.to_datetime(df["Date"]).dt.tz_localize(None)
         return df[["Date", "Open", "High", "Low", "Close", "Volume"]]
 

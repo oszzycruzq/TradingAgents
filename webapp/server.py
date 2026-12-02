@@ -12,6 +12,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from tradingagents.default_config import DEFAULT_CONFIG
+
 from . import broker, market, scorecard, trading
 from .runs import ANALYSTS, PRESETS, RunManager, _error_message, available_presets, list_history, load_history
 
@@ -211,15 +213,17 @@ class TutorRequest(BaseModel):
 
 
 def _tutor_llm(preset_id: str):
+    from tradingagents.llm_clients import create_tier_client
+
     p = PRESETS[preset_id]
-    if p["provider"] == "anthropic":
-        from langchain_anthropic import ChatAnthropic
-        return ChatAnthropic(model=p["quick"], base_url=p["backend_url"], max_tokens=2000)
-    if p["provider"] == "openai":
-        from langchain_openai import ChatOpenAI
-        return ChatOpenAI(model=p["quick"], base_url=p["backend_url"])
-    from langchain_google_genai import ChatGoogleGenerativeAI
-    return ChatGoogleGenerativeAI(model=p["quick"])
+    config = {
+        **DEFAULT_CONFIG,
+        "llm_provider": p["provider"], "backend_url": p["backend_url"],
+        "deep_think_llm": p["deep"], "quick_think_llm": p["quick"],
+        # Answers are short; the cap keeps a chat reply from running long.
+        "max_tokens": 2000, "quick_think_provider": None, "quick_think_backend_url": None,
+    }
+    return create_tier_client(config, "quick").get_llm()
 
 
 @app.post("/api/tutor")
@@ -262,13 +266,13 @@ class TradeRequest(BaseModel):
     date: str
 
 
-def _saved_decision(req: TradeRequest) -> tuple[str, str, str]:
-    """The decision always comes from the saved run on disk, never from the browser."""
+def _saved_decision(req: TradeRequest) -> tuple[str, str, str | None, str | None]:
+    """The decision and rating always come from the saved run on disk, never from the browser."""
     ticker, trade_date = _check(req.ticker, req.date)
     data = load_history(ticker, trade_date)
     if not data:
         raise HTTPException(404, "Run the analysis first: no saved run for this ticker and date")
-    return ticker, trade_date, data["decision"]
+    return ticker, trade_date, data["decision"], data.get("rating")
 
 
 @app.get("/api/paper")

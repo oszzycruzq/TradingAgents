@@ -1,33 +1,3 @@
-typing-extensions
-langchain-openai
-langchain-experimental
-pandas
-yfinance
-praw
-feedparser
-stockstats
-eodhd
-langgraph
-chromadb
-setuptools
-backtrader
-akshare
-tushare
-finnhub-python
-parsel
-requests
-tqdm
-pytz
-redis
-chainlit
-rich
-questionary
-langchain_anthropic
-langchain-google-genai
-anthropic
-beautifulsoup4
-tradingview-ta
-fastapi
-uvicorn
-streamlit
-plotly
+# The dependencies are declared in pyproject.toml. From the repository root this
+# installs TradingAgents with them, the same as `pip install .`
+.

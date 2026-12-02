@@ -18,9 +18,9 @@ from .render import render_reports
 from .session import reveal
 
 PRESETS = {
-    "claude-fast": ("anthropic", "https://api.anthropic.com/", "claude-sonnet-5-5", "claude-haiku-5-5"),
-    "claude": ("anthropic", "https://api.anthropic.com/", "claude-opus-5-5", "claude-sonnet-5-5"),
-    "openai": ("openai", "https://api.openai.com/v1", "o4-mini", "gpt-4o-mini"),
+    "claude-fast": ("anthropic", None, "claude-sonnet-5-5", "claude-haiku-5-5"),
+    "claude": ("anthropic", None, "claude-opus-5-5", "claude-sonnet-5-5"),
+    "openai": ("openai", None, "gpt-6-sol", "gpt-6-luna"),
 }
 
 
