@@ -1,3 +1,6 @@
+from dotenv import load_dotenv
+load_dotenv()
+
 from typing import Optional
 import datetime
 import typer
@@ -516,7 +519,7 @@ def get_analysis_date():
             )
 
 
-def display_complete_report(final_state):
+def display_complete_report(final_state, teaching=False):
     """Display the complete analysis report with team-based panels."""
     console.print("\n[bold green]Complete Analysis Report[/bold green]\n")
 
@@ -567,7 +570,10 @@ def display_complete_report(final_state):
             )
         )
 
-    if analyst_reports:
+    if teaching:
+        from tradingagents.teaching.render import render_reports
+        render_reports(console, final_state)
+    elif analyst_reports:
         console.print(
             Panel(
                 Columns(analyst_reports, equal=True, expand=True),
@@ -731,7 +737,15 @@ def extract_content_string(content):
     else:
         return str(content)
 
-def run_analysis():
+def create_question_box_teaching():
+    return Panel(
+        "[bold]Teaching Mode: Your Prediction[/bold]\n"
+        "[dim]Make your own call before the agents run. You'll see how it compares at the end.[/dim]",
+        border_style="magenta", padding=(1, 2),
+    )
+
+
+def run_analysis(teach=False):
     # First get all user selections
     selections = get_user_selections()
 
@@ -743,6 +757,13 @@ def run_analysis():
     config["deep_think_llm"] = selections["deep_thinker"]
     config["backend_url"] = selections["backend_url"]
     config["llm_provider"] = selections["llm_provider"].lower()
+    config["teaching_mode"] = teach or config.get("teaching_mode", False)
+
+    prediction = None
+    if config["teaching_mode"]:
+        from tradingagents.teaching.predict import ask_prediction
+        console.print(create_question_box_teaching())
+        prediction = ask_prediction(selections["ticker"], input_fn=console.input, print_fn=console.print)
 
     # Initialize the graph
     graph = TradingAgentsGraph(
@@ -1091,14 +1112,21 @@ def run_analysis():
                 message_buffer.update_report_section(section, final_state[section])
 
         # Display the complete final report
-        display_complete_report(final_state)
+        display_complete_report(final_state, teaching=config["teaching_mode"])
 
         update_display(layout)
 
+    if prediction is not None:
+        from tradingagents.teaching.session import reveal
+        reveal(console, graph.quick_thinking_llm, selections["ticker"], selections["analysis_date"],
+               prediction, decision, final_state)
+
 
 @app.command()
-def analyze():
-    run_analysis()
+def analyze(
+    teach: bool = typer.Option(False, "--teach", help="Teaching mode: predict before the run, then compare, with jargon explained."),
+):
+    run_analysis(teach)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ def create_market_analyst(llm, toolkit):
             tools = [
                 toolkit.get_YFin_data_online,
                 toolkit.get_stockstats_indicators_report_online,
+                toolkit.get_tradingview_ta,
             ]
         else:
             tools = [
@@ -79,7 +80,7 @@ Volume-Based Indicators:
         report = ""
 
         if len(result.tool_calls) == 0:
-            report = result.content
+            report = result.text()
        
         return {
             "messages": [result],

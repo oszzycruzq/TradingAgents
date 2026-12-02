@@ -39,17 +39,17 @@ Debate History:
         response = llm.invoke(prompt)
 
         new_investment_debate_state = {
-            "judge_decision": response.content,
+            "judge_decision": response.text(),
             "history": investment_debate_state.get("history", ""),
             "bear_history": investment_debate_state.get("bear_history", ""),
             "bull_history": investment_debate_state.get("bull_history", ""),
-            "current_response": response.content,
+            "current_response": response.text(),
             "count": investment_debate_state["count"],
         }
 
         return {
             "investment_debate_state": new_investment_debate_state,
-            "investment_plan": response.content,
+            "investment_plan": response.text(),
         }
 
     return research_manager_node

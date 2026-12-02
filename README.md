@@ -146,6 +146,18 @@ An interface will appear showing results as they load, letting you track the age
   <img src="assets/cli/cli_transaction.png" width="100%" style="display: inline-block; margin: 0 2%;">
 </p>
 
+
+## Web UI (Terminal)
+
+A browser dashboard that runs the full agent pipeline and shows each agent's progress live, the final BUY/SELL/HOLD decision, a price chart, technical indicators, every agent's report and the news sentiment feed. Past runs saved in `eval_results/` can be reopened.
+
+```bash
+python -m webapp            # opens http://127.0.0.1:8000
+python -m webapp --port 9000 --no-browser
+```
+
+Put API keys in `.env` (`ANTHROPIC_API_KEY`, and optionally `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `FINNHUB_API_KEY`). Model presets without a key are disabled in the UI.
+
 ## TradingAgents Package
 
 ### Implementation Details

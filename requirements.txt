@@ -24,3 +24,10 @@ rich
 questionary
 langchain_anthropic
 langchain-google-genai
+anthropic
+beautifulsoup4
+tradingview-ta
+fastapi
+uvicorn
+streamlit
+plotly

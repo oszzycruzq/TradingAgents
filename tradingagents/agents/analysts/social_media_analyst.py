@@ -10,7 +10,7 @@ def create_social_media_analyst(llm, toolkit):
         company_name = state["company_of_interest"]
 
         if toolkit.config["online_tools"]:
-            tools = [toolkit.get_stock_news_openai]
+            tools = [toolkit.get_stock_news, toolkit.get_sentiment_analysis]
         else:
             tools = [
                 toolkit.get_reddit_stock_info,
@@ -50,7 +50,7 @@ def create_social_media_analyst(llm, toolkit):
         report = ""
 
         if len(result.tool_calls) == 0:
-            report = result.content
+            report = result.text()
 
         return {
             "messages": [result],

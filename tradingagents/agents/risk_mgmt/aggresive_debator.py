@@ -34,7 +34,7 @@ Engage actively by addressing any specific concerns raised, refuting the weaknes
 
         response = llm.invoke(prompt)
 
-        argument = f"Risky Analyst: {response.content}"
+        argument = f"Risky Analyst: {response.text()}"
 
         new_risk_debate_state = {
             "history": history + "\n" + argument,

@@ -19,4 +19,7 @@ DEFAULT_CONFIG = {
     "max_recur_limit": 100,
     # Tool settings
     "online_tools": True,
+    # Teaching layer (tradingagents/teaching): predict-then-reveal and jargon explainers.
+    # Off by default; when False nothing in the teaching module runs.
+    "teaching_mode": False,
 }

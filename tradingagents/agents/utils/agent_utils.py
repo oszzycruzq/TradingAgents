@@ -363,12 +363,12 @@ class Toolkit:
 
     @staticmethod
     @tool
-    def get_stock_news_openai(
+    def get_stock_news(
         ticker: Annotated[str, "the company's ticker"],
         curr_date: Annotated[str, "Current date in yyyy-mm-dd format"],
     ):
         """
-        Retrieve the latest news about a given stock by using OpenAI's news API.
+        Retrieve the latest news about a given stock from Google News, Bloomberg, and WSJ.
         Args:
             ticker (str): Ticker of a company. e.g. AAPL, TSM
             curr_date (str): Current date in yyyy-mm-dd format
@@ -376,44 +376,74 @@ class Toolkit:
             str: A formatted string containing the latest news about the company on the given date.
         """
 
-        openai_news_results = interface.get_stock_news_openai(ticker, curr_date)
-
-        return openai_news_results
+        return interface.get_stock_news(ticker, curr_date)
 
     @staticmethod
     @tool
-    def get_global_news_openai(
+    def get_global_news(
         curr_date: Annotated[str, "Current date in yyyy-mm-dd format"],
     ):
         """
-        Retrieve the latest macroeconomics news on a given date using OpenAI's macroeconomics news API.
+        Retrieve the latest global and macroeconomic news from Bloomberg and WSJ RSS feeds.
         Args:
             curr_date (str): Current date in yyyy-mm-dd format
         Returns:
             str: A formatted string containing the latest macroeconomic news on the given date.
         """
 
-        openai_news_results = interface.get_global_news_openai(curr_date)
-
-        return openai_news_results
+        return interface.get_global_news(curr_date)
 
     @staticmethod
     @tool
-    def get_fundamentals_openai(
+    def get_fundamentals_news(
         ticker: Annotated[str, "the company's ticker"],
         curr_date: Annotated[str, "Current date in yyyy-mm-dd format"],
     ):
         """
-        Retrieve the latest fundamental information about a given stock on a given date by using OpenAI's news API.
+        Retrieve fundamentals-related news coverage for a stock from Google News, Bloomberg, and WSJ.
         Args:
             ticker (str): Ticker of a company. e.g. AAPL, TSM
             curr_date (str): Current date in yyyy-mm-dd format
         Returns:
-            str: A formatted string containing the latest fundamental information about the company on the given date.
+            str: A formatted string containing fundamentals news coverage for the company.
         """
 
-        openai_fundamentals_results = interface.get_fundamentals_openai(
-            ticker, curr_date
-        )
+        return interface.get_fundamentals_news(ticker, curr_date)
 
-        return openai_fundamentals_results
+    @staticmethod
+    @tool
+    def get_sentiment_analysis(
+        ticker: Annotated[str, "the company's ticker"],
+        curr_date: Annotated[str, "Current date in yyyy-mm-dd format"],
+    ):
+        """
+        Retrieve a Claude-powered sentiment analysis report for a stock based on
+        aggregated news from Google News, Yahoo Finance, Bloomberg, and WSJ.
+        Returns bullish / bearish / neutral verdict with per-article scores.
+        Args:
+            ticker (str): Ticker of a company. e.g. AAPL, TSM
+            curr_date (str): Current date in yyyy-mm-dd format
+        Returns:
+            str: Sentiment analysis report with overall score and article breakdown.
+        """
+
+        return interface.get_sentiment_analysis(ticker, curr_date)
+
+    @staticmethod
+    @tool
+    def get_tradingview_ta(
+        ticker: Annotated[str, "the company's ticker symbol"],
+        interval: Annotated[str, "timeframe: '1d', '4h', '1h', or '1w'"] = "1d",
+    ):
+        """
+        Retrieve TradingView technical analysis signals for a stock, including
+        overall recommendation (BUY/SELL/NEUTRAL) and key indicators like RSI,
+        MACD, moving averages, Stochastic, ADX, CCI, and Bollinger Bands.
+        Args:
+            ticker (str): Ticker of a company. e.g. AAPL, TSM
+            interval (str): Timeframe — '1d' (default), '4h', '1h', '1w'
+        Returns:
+            str: Formatted TradingView technical analysis summary.
+        """
+
+        return interface.get_tradingview_ta(ticker, interval)

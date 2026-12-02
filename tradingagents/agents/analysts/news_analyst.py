@@ -9,7 +9,7 @@ def create_news_analyst(llm, toolkit):
         ticker = state["company_of_interest"]
 
         if toolkit.config["online_tools"]:
-            tools = [toolkit.get_global_news_openai, toolkit.get_google_news]
+            tools = [toolkit.get_global_news, toolkit.get_google_news]
         else:
             tools = [
                 toolkit.get_finnhub_news,
@@ -50,7 +50,7 @@ def create_news_analyst(llm, toolkit):
         report = ""
 
         if len(result.tool_calls) == 0:
-            report = result.content
+            report = result.text()
 
         return {
             "messages": [result],
