@@ -259,6 +259,24 @@ Put API keys in `.env` (`ANTHROPIC_API_KEY`, and optionally `OPENAI_API_KEY`, `G
 
 The decision shown is the Portfolio Manager's 5-tier rating read as a direction (Buy/Overweight → BUY, Hold → HOLD, Underweight/Sell → SELL). Alpaca paper trading (`ALPACA_API_KEY`, `ALPACA_SECRET_KEY`, `ALPACA_PAPER=true`) only ever places paper orders, keeps its hard risk limits, and acts only on a clear Buy or Sell rating, never on a lean.
 
+### TradingView alerts (paper only)
+
+A TradingView alert can place an Alpaca paper order, through the same risk limits and kill switch as the Paper Account panel. The alerts arrive at a separate listener, so a tunnel only ever exposes that, never the web UI:
+
+```bash
+python -m webapp.tradingview          # http://127.0.0.1:8001/tradingview
+```
+
+1. In `.env`, set `TA_TV_WEBHOOK_SECRET` to a long random string. Until it is set, alerts are refused. Alerts are only checked and logged until you also set `TA_TV_AUTOTRADE=true`.
+2. Give TradingView a public HTTPS address for port 8001, for example with `cloudflared tunnel --url http://localhost:8001` or `ngrok http 8001`. TradingView webhooks need a paid plan and two-factor sign-in.
+3. In the alert, set the webhook URL to `https://<tunnel address>/tradingview` and the message to:
+
+```json
+{"secret": "<your secret>", "ticker": "{{ticker}}", "action": "{{strategy.order.action}}", "time": "{{timenow}}", "id": "{{strategy.order.id}}-{{timenow}}"}
+```
+
+For an alert that isn't from a strategy, write `"buy"` or `"sell"` as the action. A sell closes the long position; short selling stays off. Each alert trades at most once, only while the market is open, and is ignored once older than `TA_TV_MAX_AGE_SEC` (default 120). Every alert is logged to `eval_results/paper_trading/tradingview_alerts.jsonl`, and the web UI lists the latest at `/api/tradingview`.
+
 ### Teaching mode
 
 `tradingagents --teach` (or `python -m tradingagents.teaching AAPL 2026-10-20`) asks for your own BUY/HOLD/SELL call before the agents run, explains the jargon in each report, then compares your call with the desk's.

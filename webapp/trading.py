@@ -68,8 +68,13 @@ def _submitted_today() -> int:
 
 
 def _already_traded(ticker: str, trade_date: str) -> bool:
+    """Whether an order already went in for this saved run. TradingView alert orders don't count."""
     return any(e.get("event") == "submitted" and e.get("ticker") == ticker and e.get("trade_date") == trade_date
-               for e in _log_entries())
+               and not e.get("alert_id") for e in _log_entries())
+
+
+def _alert_handled(alert_id: str) -> bool:
+    return any(e.get("event") == "submitted" and e.get("alert_id") == alert_id for e in _log_entries())
 
 
 def _f(value) -> float:
@@ -83,8 +88,13 @@ def _f(value) -> float:
 LEAN_RATINGS = ("Overweight", "Underweight")
 
 
-def plan(ticker: str, trade_date: str, decision: str | None, rating: str | None = None) -> dict:
-    """Work out the order for a decision and run every risk check. Places nothing."""
+def plan(ticker: str, trade_date: str, decision: str | None, rating: str | None = None,
+         alert_id: str | None = None) -> dict:
+    """Work out the order for a decision and run every risk check. Places nothing.
+
+    With ``alert_id`` the decision comes from a TradingView alert (see tradingview.py): each alert
+    may trade once, and only while the market is open, instead of once per saved run.
+    """
     lim = limits()
     checks = []
 
@@ -114,12 +124,19 @@ def plan(ticker: str, trade_date: str, decision: str | None, rating: str | None 
 
     check("Kill switch off", not halted(), "Trading is halted" if halted() else "Not halted")
 
-    age = (date.today() - date.fromisoformat(trade_date)).days
-    check("Decision is recent", age <= lim["MAX_DECISION_AGE_DAYS"],
-          f"Made for {trade_date} ({age} day{'s' if age != 1 else ''} ago, limit {lim['MAX_DECISION_AGE_DAYS']:.0f})")
-    check("Not already traded", not _already_traded(ticker, trade_date),
-          f"An order for {ticker} on {trade_date} was already placed" if _already_traded(ticker, trade_date)
-          else "No earlier order for this run")
+    if alert_id is None:
+        age = (date.today() - date.fromisoformat(trade_date)).days
+        check("Decision is recent", age <= lim["MAX_DECISION_AGE_DAYS"],
+              f"Made for {trade_date} ({age} day{'s' if age != 1 else ''} ago, limit {lim['MAX_DECISION_AGE_DAYS']:.0f})")
+        check("Not already traded", not _already_traded(ticker, trade_date),
+              f"An order for {ticker} on {trade_date} was already placed" if _already_traded(ticker, trade_date)
+              else "No earlier order for this run")
+    else:
+        done = _alert_handled(alert_id)
+        check("Alert not already traded", not done,
+              f"Alert {alert_id} already placed an order" if done else f"Alert {alert_id} is new")
+        is_open = bool(broker.clock().get("is_open"))
+        check("Market open", is_open, "Open" if is_open else "Closed: alert orders only go in during market hours")
 
     acct = broker.account()
     check("Account can trade", not (acct.get("trading_blocked") or acct.get("account_blocked")),
@@ -170,12 +187,14 @@ def plan(ticker: str, trade_date: str, decision: str | None, rating: str | None 
     return result
 
 
-def execute(ticker: str, trade_date: str, decision: str, rating: str | None = None) -> dict:
+def execute(ticker: str, trade_date: str, decision: str, rating: str | None = None,
+            alert_id: str | None = None) -> dict:
     """Re-run the checks right before sending, then place the paper order."""
-    p = plan(ticker, trade_date, decision, rating)
+    p = plan(ticker, trade_date, decision, rating, alert_id=alert_id)
+    tag = {"alert_id": alert_id} if alert_id else {}
     if not p["allowed"]:
         _log({"event": "blocked", "ticker": ticker, "trade_date": trade_date, "decision": decision,
-              "reason": p.get("reason")})
+              "reason": p.get("reason"), **tag})
         raise broker.BrokerError(p.get("reason") or "Blocked by risk checks")
 
     order = {
@@ -184,7 +203,7 @@ def execute(ticker: str, trade_date: str, decision: str, rating: str | None = No
         "side": p["action"],
         "type": "market",
         "time_in_force": "day",
-        "client_order_id": f"ta-{ticker}-{trade_date}-{uuid.uuid4().hex[:8]}",
+        "client_order_id": f"{'tv' if alert_id else 'ta'}-{ticker}-{trade_date}-{uuid.uuid4().hex[:8]}",
     }
     if p["action"] == "buy":
         order.update(order_class="bracket",
@@ -200,7 +219,8 @@ def execute(ticker: str, trade_date: str, decision: str, rating: str | None = No
     placed = broker.submit_order(order)
     _log({"event": "submitted", "ticker": ticker, "trade_date": trade_date, "decision": decision,
           "side": p["action"], "qty": p["qty"], "price": p["price"], "stop_price": p["stop_price"],
-          "take_profit": p["take_profit"], "order_id": placed.get("id"), "client_order_id": order["client_order_id"]})
+          "take_profit": p["take_profit"], "order_id": placed.get("id"), "client_order_id": order["client_order_id"],
+          **tag})
     return {"order": _order_view(placed), "plan": p}
 
 

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from tradingagents.default_config import DEFAULT_CONFIG
 
-from . import broker, market, scorecard, trading
+from . import broker, market, scorecard, trading, tradingview
 from .runs import ANALYSTS, PRESETS, RunManager, _error_message, available_presets, list_history, load_history
 
 STATIC = Path(__file__).parent / "static"
@@ -300,3 +300,9 @@ async def paper_kill():
 @app.post("/api/paper/resume")
 def paper_resume():
     return trading.resume()
+
+
+@app.get("/api/tradingview")
+def tradingview_alerts():
+    """Status and recent alerts. Alerts arrive at the separate listener: python -m webapp.tradingview"""
+    return {**tradingview.status(), "alerts": tradingview.recent()}
