@@ -259,6 +259,10 @@ Put API keys in `.env` (`ANTHROPIC_API_KEY`, and optionally `OPENAI_API_KEY`, `G
 
 The decision shown is the Portfolio Manager's 5-tier rating read as a direction (Buy/Overweight → BUY, Hold → HOLD, Underweight/Sell → SELL). Alpaca paper trading (`ALPACA_API_KEY`, `ALPACA_SECRET_KEY`, `ALPACA_PAPER=true`) only ever places paper orders, keeps its hard risk limits, and acts only on a clear Buy or Sell rating, never on a lean.
 
+### Pattern library and scanner
+
+The Strategies page has a Patterns side: lessons with diagrams for candlestick patterns, chart patterns, indicator signals and options strategies, and a scanner. The scanner checks a stock's last five years of daily prices for the first three families, shows what appeared in the last ten trading days, and compares what the stock did after each pattern with what it did after any day. It only informs: it never places an order. Options strategies are lessons only, with estimated example prices.
+
 ### TradingView alerts (paper only)
 
 A TradingView alert can place an Alpaca paper order, through the same risk limits and kill switch as the Paper Account panel. The alerts arrive at a separate listener, so a tunnel only ever exposes that, never the web UI:

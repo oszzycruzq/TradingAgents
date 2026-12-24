@@ -24,6 +24,7 @@
     indicators: [],
     tutor: { messages: [], busy: false, key: '' },
     strat: { loaded: false, builtin: [], mine: [], categories: [], selected: null, editing: null, error: '' },
+    pat: { mode: 'lessons', loaded: false, families: [], items: [], selected: null, query: '', bias: '', open: new Set(), scan: null, scanning: false, error: '', focus: null, ticker: '', date: '' },
     score: { data: null, loading: false, error: '' },
   };
 
@@ -702,6 +703,7 @@
     $('strategies').hidden = view !== 'strategies';
     $('scorecard').hidden = view !== 'scorecard';
     if (view === 'strategies' && !state.strat.loaded) loadStrategies();
+    if (view === 'strategies' && state.pat.mode === 'patterns' && !state.pat.loaded) loadPatterns();
     if (view === 'scorecard' && !state.score.data && !state.score.loading) loadScorecard();
     document.querySelectorAll('.view-toggle button').forEach((b) => {
       const on = b.dataset.view === view;
@@ -795,6 +797,15 @@
 
   function renderStrategies() {
     const st = state.strat;
+    const patterns = state.pat.mode === 'patterns';
+    $('strat-lessons').hidden = patterns;
+    $('strat-patterns').hidden = !patterns;
+    document.querySelectorAll('#strat-mode button').forEach((b) => {
+      const on = b.dataset.mode === state.pat.mode;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on);
+    });
+    if (patterns) { renderPatterns(); return; }
     $('strat-builtin').innerHTML = st.builtin.map(stratItem).join('') || `<li class="empty">${st.loaded ? 'No lessons found.' : 'Loading…'}</li>`;
     $('strat-mine').innerHTML = st.mine.map(stratItem).join('')
       || `<li class="empty">${st.loaded ? "You haven't written one yet. Click + NEW, or open a lesson and start from it." : ''}</li>`;
@@ -876,6 +887,272 @@
     }
   }
 
+  // ---------- patterns ----------
+  const BIAS = { bullish: ['▲', 'Bullish'], bearish: ['▼', 'Bearish'], neutral: ['◆', 'Neutral'] };
+  const patternById = (id) => state.pat.items.find((p) => p.id === id) || null;
+  const selectedPattern = () => patternById(state.pat.selected);
+  const biasTag = (b) => `<span class="bias ${b}"><span aria-hidden="true">${BIAS[b][0]}</span> ${BIAS[b][1]}</span>`;
+  const signedPct = (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}%`;
+  const dollars = (v) => `$${v.toFixed(2)}`;
+
+  function setPatternMode(mode) {
+    state.pat.mode = mode;
+    try { localStorage.setItem('ta-strat-mode', mode); } catch {}
+    if (mode === 'patterns' && !state.pat.loaded) loadPatterns();
+    renderStrategies();
+  }
+
+  async function loadPatterns() {
+    try {
+      const data = await getJSON('/api/patterns');
+      Object.assign(state.pat, { families: data.families, items: data.patterns, loaded: true, error: '' });
+    } catch (err) { state.pat.error = `Couldn't load patterns: ${err.message}`; }
+    renderStrategies();
+  }
+
+  async function runScan() {
+    const pat = state.pat;
+    if (pat.scanning) return;
+    pat.scanning = true;
+    pat.error = '';
+    pat.focus = null;
+    renderPatterns();
+    try {
+      pat.scan = await getJSON(`/api/patterns/scan?ticker=${encodeURIComponent(pat.ticker)}&date=${encodeURIComponent(pat.date)}`);
+      pat.focus = pat.scan.recent.length ? pat.scan.recent[0].id : null;
+    } catch (err) { pat.scan = null; pat.error = err.message; }
+    pat.scanning = false;
+    renderPatterns();
+  }
+
+  function selectPattern(id) {
+    state.pat.selected = id;
+    if (id) state.pat.open.add(patternById(id).family);
+    renderPatterns();
+    if (matchMedia('(max-width: 700px)').matches) $('strat-detail').scrollIntoView({ block: 'start' });
+    else window.scrollTo({ top: 0 });
+  }
+
+  function renderPatternList() {
+    const pat = state.pat;
+    const q = pat.query.trim().toLowerCase();
+    const filtering = q || pat.bias;
+    const found = pat.items.filter((p) => (!pat.bias || p.bias === pat.bias) && (!q || p.name.toLowerCase().includes(q)));
+    $('pat-list').innerHTML = pat.families.map((f) => {
+      const items = found.filter((p) => p.family === f.id);
+      if (!items.length) return '';
+      const open = filtering || pat.open.has(f.id);
+      return `<details class="pat-family" data-family="${f.id}" ${open ? 'open' : ''}>
+        <summary>${escapeHtml(f.name)} <span class="count">${items.length}</span></summary>
+        <p>${escapeHtml(f.intro)}</p>
+        <ul class="strat-items">${items.map((p) => {
+          const on = p.id === pat.selected;
+          return `<li><button type="button" data-pattern="${p.id}" class="${on ? 'active' : ''}" aria-current="${on}"><span class="s-name">${escapeHtml(p.name)}</span><span class="s-meta">${biasTag(p.bias)} · ${escapeHtml(p.difficulty)}</span></button></li>`;
+        }).join('')}</ul></details>`;
+    }).join('') || `<p class="pat-none">${pat.loaded ? 'No patterns match.' : pat.error ? '' : 'Loading…'}</p>`;
+  }
+
+  // Candles as SVG; `y` maps a price to a pixel. Rising candles are hollow so direction never relies on colour.
+  function candleSvg(bars, x, y, w) {
+    return bars.map(([o, h, l, c], i) => {
+      const up = c >= o, col = up ? 'var(--bull)' : 'var(--bear)';
+      const top = y(Math.max(o, c)), bot = y(Math.min(o, c));
+      return `<g stroke="${col}" stroke-width="1.3"><line x1="${x(i)}" x2="${x(i)}" y1="${y(h)}" y2="${top}"/><line x1="${x(i)}" x2="${x(i)}" y1="${bot}" y2="${y(l)}"/><rect x="${x(i) - w / 2}" y="${top}" width="${w}" height="${Math.max(bot - top, 1)}" fill="${up ? 'var(--panel)' : col}"/></g>`;
+    }).join('');
+  }
+
+  function patternDiagram(p) {
+    const d = p.diagram, W = 520, H = 220, M = 16;
+    const scale = (vals) => {
+      const lo = Math.min(...vals), hi = Math.max(...vals);
+      return (v) => +(H - M - ((v - lo) / (hi - lo || 1)) * (H - 2 * M)).toFixed(1);
+    };
+    const poly = (pts, attrs) => `<polyline fill="none" stroke-linejoin="round" points="${pts.map((q) => q.join(',')).join(' ')}" ${attrs}/>`;
+    const main = 'stroke="var(--bull)" stroke-width="2.5"', dash = 'stroke="var(--accent)" stroke-width="1.8" stroke-dasharray="6 5"';
+    let body, key = '';
+    if (d.type === 'candles') {
+      const y = scale(d.bars.flatMap((b) => [b[1], b[2]])), step = Math.min(56, (W - 2 * M) / d.bars.length);
+      const x0 = (W - step * d.bars.length) / 2, x = (i) => +(x0 + step * (i + 0.5)).toFixed(1);
+      body = `<rect x="${x(d.from) - step / 2}" y="4" width="${step * (d.bars.length - d.from)}" height="${H - 8}" rx="4" class="pat-zone"/>${candleSvg(d.bars, x, y, step * 0.55)}`;
+      key = 'Shaded: the pattern. Hollow candles closed up, filled candles closed down.';
+    } else if (d.type === 'line') {
+      const y = scale([...d.points.map((q) => q[1]), ...d.guides.flatMap((g) => [g[1], g[3]])]);
+      const last = d.points[d.points.length - 1], x = (v) => +(M + (v / last[0]) * (W - 2 * M)).toFixed(1);
+      body = d.guides.map((g) => `<line x1="${x(g[0])}" y1="${y(g[1])}" x2="${x(g[2])}" y2="${y(g[3])}" ${dash}/>`).join('')
+        + poly(d.points.map((q) => [x(q[0]), y(q[1])]), main) + `<circle cx="${x(last[0])}" cy="${y(last[1])}" r="5" fill="var(--bull)"/>`;
+      key = 'Solid: price. Dashed: the lines to watch. The dot is after the break.';
+    } else if (d.type === 'signal') {
+      const x = (i) => +(M + (i / (d.price.length - 1)) * (W - 2 * M)).toFixed(1);
+      const osc = d.label === 'RSI';  // RSI has its own 0-100 scale, so it gets its own strip
+      const strip = (lo, hi, vals, v) => { const a = Math.min(...vals), b = Math.max(...vals); return +(hi - ((v - a) / (b - a || 1)) * (hi - lo)).toFixed(1); };
+      const both = osc ? null : scale([...d.price, ...d.other]);
+      const yp = osc ? (v) => strip(12, 110, d.price, v) : both, yo = osc ? (v) => strip(130, 208, [0, 100], v) : both;
+      body = (osc ? `<line x1="0" x2="${W}" y1="120" y2="120" stroke="var(--line-2)"/>` : '')
+        + d.levels.map((v) => `<line x1="${M}" x2="${W - M}" y1="${yo(v)}" y2="${yo(v)}" stroke="var(--muted)" stroke-dasharray="3 4"/><text x="${W - M}" y="${yo(v) - 4}" text-anchor="end">${v}</text>`).join('')
+        + poly(d.other.map((v, i) => [x(i), yo(v)]), osc ? 'stroke="var(--accent)" stroke-width="2"' : dash) + poly(d.price.map((v, i) => [x(i), yp(v)]), main);
+      const lead = { 'golden-cross': '50-day average', 'death-cross': '50-day average', 'macd-bullish-cross': 'MACD', 'macd-bearish-cross': 'MACD' }[p.id] || 'Price';
+      key = osc ? 'Top: price. Bottom: RSI, from 0 to 100.' : `Solid: ${lead}. Dashed: ${d.label}.`;
+    } else if (d.type === 'bars') {
+      const step = (W - 2 * M) / d.values.length, max = Math.max(...d.values);
+      body = d.values.map((v, i) => { const h = (v / max) * (H - 2 * M); return `<rect x="${M + step * (i + 0.2)}" y="${H - M - h}" width="${step * 0.6}" height="${h}" fill="${v === max ? 'var(--accent)' : 'var(--queued)'}"/>`; }).join('');
+      key = 'Shares traded each day.';
+    } else {
+      const lo = d.prices[0], hi = d.prices[d.prices.length - 1], x = (v) => +(M + ((v - lo) / (hi - lo)) * (W - 2 * M)).toFixed(1), y = scale([...d.values, 0]);
+      body = `<line x1="${M}" x2="${W - M}" y1="${y(0)}" y2="${y(0)}" stroke="var(--muted)"/><line x1="${x(d.spot)}" x2="${x(d.spot)}" y1="${M}" y2="${H - M}" stroke="var(--muted)" stroke-dasharray="3 4"/>
+        ${poly(d.values.map((v, i) => [x(d.prices[i]), y(v)]), main)}
+        <text x="${x(d.spot)}" y="${H - 3}" text-anchor="middle">today $${d.spot}</text><text x="${M}" y="${H - 3}">$${lo}</text><text x="${W - M}" y="${H - 3}" text-anchor="end">$${hi}</text><text x="${M}" y="${y(0) - 5}">break even</text>`;
+      key = 'Profit or loss at expiry (up and down) for each stock price (left to right).';
+    }
+    return `<figure class="panel pat-figure"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Diagram of ${escapeHtml(p.name)}">${body}</svg><figcaption>${escapeHtml(key)}</figcaption></figure>`;
+  }
+
+  // How a pattern did on the scanned stock, next to what the stock did on any day.
+  function recordText(p, rec, days) {
+    const a = rec.after[days];
+    if (!a.n) return 'no finished cases';
+    if (p.bias === 'neutral') return `moved ${a.size_pct.toFixed(1)}% on average (usual ${a.usual.size_pct.toFixed(1)}%)`;
+    // With few cases a percentage sounds far more certain than it is, so give the count.
+    const often = a.n < state.pat.scan.few ? `in ${Math.round((a.hit_pct * a.n) / 100)} of ${a.n} finished ${a.n === 1 ? 'case' : 'cases'}` : `${a.hit_pct}% of the time`;
+    return `${p.bias === 'bullish' ? 'rose' : 'fell'} ${often} (usual ${a.usual.hit_pct}%), average ${signedPct(a.avg_pct)} (usual ${signedPct(a.usual.avg_pct)})`;
+  }
+
+  function recordBlock(p) {
+    const s = state.pat.scan, rec = s && s.record[p.id];
+    if (!rec) return '';
+    return `<ul class="pat-record">${s.horizons.map((d) => `<li><strong>${d} trading days later:</strong> ${recordText(p, rec, d)}</li>`).join('')}</ul>
+      <p class="pat-n">Seen ${rec.count} ${rec.count === 1 ? 'time' : 'times'} since ${s.since}.${rec.count < s.few ? ' Too few to mean much.' : ''}</p>`;
+  }
+
+  function patternDoc(p) {
+    const n = p.numbers;
+    const options = p.family === 'options';
+    const cell = (label, value) => `<div class="panel"><div class="eyebrow">${label}</div><div class="big">${value}</div></div>`;
+    const s = state.pat.scan;
+    return `<article class="strat-doc">
+      <div class="strat-tags">${biasTag(p.bias)}<span class="chip">${escapeHtml(p.timeframe)}</span><span class="chip lvl-${p.difficulty}">${p.difficulty}</span></div>
+      <h1>${escapeHtml(p.name)}</h1>
+      <p class="lead">${escapeHtml(p.summary)}</p>
+      ${patternDiagram(p)}
+      ${n ? `<section><div class="score-tiles">${cell('MOST YOU CAN MAKE', n.max_profit === null ? 'No limit' : dollars(n.max_profit))}${cell('MOST YOU CAN LOSE', n.max_loss === null ? 'No limit' : dollars(n.max_loss))}${cell('BREAKS EVEN AT', n.breakevens.map(dollars).join(' / '))}</div>
+        <p class="pat-n">Per share at expiry, before fees. Example prices are estimates for a $100 stock with 45 days to expiry, not market quotes.</p></section>` : ''}
+      <section><div class="strat-rules pat-rules">
+        <div class="panel"><h2>${options ? 'HOW TO BUILD IT' : 'HOW TO SPOT IT'}</h2>${ruleList(p.spot)}</div>
+        <div class="panel entry"><h2>${options ? 'WHEN IT IS USED' : 'HOW TRADERS USE IT'}</h2>${ruleList(p.act)}</div>
+        <div class="panel exit"><h2>${options ? 'WHAT GOES WRONG' : 'WHEN THE IDEA IS WRONG'}</h2>${ruleList(p.wrong)}</div>
+        <div class="panel risk"><h2>MANAGING RISK</h2>${ruleList(p.risk)}</div>
+      </div></section>
+      <section><h2>WHY IT FAILS</h2><p class="strat-callout">${escapeHtml(p.fails)}</p></section>
+      ${p.scannable ? `<section><h2>TRACK RECORD${s ? ` ON ${escapeHtml(s.ticker)}` : ''}</h2>${s ? recordBlock(p) : '<p>Scan a stock to see how this pattern did on it.</p>'}</section>` : ''}
+      <div class="strat-actions">
+        <button type="button" class="primary" data-act="pat-ask">ASK THE TUTOR ABOUT THIS</button>
+        <button type="button" class="ghost" data-act="pat-copy">START MY OWN FROM THIS</button>
+        ${p.scannable ? `<button type="button" class="ghost" data-act="pat-scan">${s ? `BACK TO ${escapeHtml(s.ticker)} SCAN` : 'SCAN A STOCK'}</button>` : ''}
+      </div>
+    </article>`;
+  }
+
+  function scanChart(s) {
+    const W = 900, H = 300, R = 58, M = 14, B = 22;
+    const hit = s.recent.find((h) => h.id === state.pat.focus);
+    const p = hit && patternById(hit.id);
+    const lo = Math.min(...s.bars.map((b) => b[3])), hi = Math.max(...s.bars.map((b) => b[2]));
+    const y = (v) => +(H - B - ((v - lo) / (hi - lo || 1)) * (H - B - M)).toFixed(1);
+    const step = (W - R) / s.bars.length, x = (i) => +(step * (i + 0.5)).toFixed(1);
+    const grid = [0, 1, 2, 3].map((k) => { const v = lo + ((hi - lo) * k) / 3; return `<line x1="0" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#1E252D"/><text x="${W - R + 6}" y="${y(v) + 4}">${v.toFixed(2)}</text>`; }).join('');
+    const ticks = [0, Math.floor(s.bars.length / 2)].map((i) => `<text x="${step * i}" y="${H - 5}">${s.bars[i][0]}</text>`).join('') + `<text x="${W - R}" y="${H - 5}" text-anchor="end">${s.as_of}</text>`;
+    const zone = hit ? `<rect x="${step * hit.start}" y="2" width="${step * (hit.bar - hit.start + 1)}" height="${H - B}" rx="3" class="pat-zone"/>` : '';
+    const outline = hit && hit.points.length > 1 ? `<polyline fill="none" stroke="var(--accent)" stroke-width="2" points="${hit.points.map(([i, v]) => `${x(i)},${y(v)}`).join(' ')}"/>` : '';
+    return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escapeHtml(s.ticker)} daily candles${p ? `, ${escapeHtml(p.name)} highlighted` : ''}">${grid}${zone}${candleSvg(s.bars.map((b) => b.slice(1)), x, y, Math.max(step * 0.6, 1))}${outline}${ticks}</svg>`;
+  }
+
+  function scanView() {
+    const pat = state.pat, s = pat.scan;
+    let out = '';
+    if (pat.scanning) out = '<p class="loading">Reading five years of prices…</p>';
+    else if (s) {
+      const ago = (n) => (n === 0 ? 'latest day' : n === 1 ? '1 day earlier' : `${n} days earlier`);
+      const tally = (b) => s.recent.filter((h) => patternById(h.id).bias === b).length;
+      const rows = s.recent.map((h) => {
+        const p = patternById(h.id), on = h.id === pat.focus;
+        return `<li class="panel pat-hit ${on ? 'active' : ''}">
+          <button type="button" class="pat-hit-head" data-focus="${h.id}" aria-expanded="${on}"><span class="s-name">${escapeHtml(p.name)}</span>${biasTag(p.bias)}<span class="s-meta">${h.date} · ${ago(h.days_ago)}</span></button>
+          ${on ? `<div class="pat-hit-body"><p>${escapeHtml(p.summary)}</p>${recordBlock(p)}<button type="button" class="ghost small-btn" data-pattern="${h.id}">OPEN THE LESSON</button></div>` : ''}</li>`;
+      }).join('');
+      const table = pat.items.filter((p) => p.scannable).map((p) => {
+        const r = s.record[p.id], a = r.after[20];
+        const pct = (v) => (v === null ? '—' : `${v}%`), avg = (v) => (v === null ? '—' : signedPct(v));
+        return `<tr class="${r.count < s.few ? 'few' : ''}"><td><button type="button" data-pattern="${p.id}">${escapeHtml(p.name)}</button></td><td>${biasTag(p.bias)}</td><td>${r.count}</td><td>${pct(a.hit_pct)}</td><td>${pct(a.usual.hit_pct)}</td><td>${avg(a.avg_pct)}</td><td>${avg(a.usual.avg_pct)}</td></tr>`;
+      }).join('');
+      out = `<section class="panel pat-chart"><div class="pat-chart-head"><strong>${escapeHtml(s.ticker)}</strong><span class="muted small">daily prices to ${s.as_of}</span></div>${scanChart(s)}</section>
+        <section><h2>ON THE CHART IN THE LAST ${s.recent_days} TRADING DAYS</h2>
+          ${s.recent.length ? `<p class="pat-tally">${tally('bullish')} bullish, ${tally('bearish')} bearish, ${tally('neutral')} neutral. Select one to see it on the chart.</p><ul class="pat-hits">${rows}</ul>` : '<p>None. That is a normal result.</p>'}
+        </section>
+        <section><details class="pat-all"><summary>Track record of every pattern on ${escapeHtml(s.ticker)}, 20 trading days later</summary>
+          <div class="panel score-table"><table><thead><tr><th>PATTERN</th><th>DIRECTION</th><th>CASES</th><th>WENT THAT WAY</th><th>USUAL</th><th>AVG MOVE</th><th>USUAL</th></tr></thead><tbody>${table}</tbody></table></div>
+          <p class="pat-n">"Usual" is the same measure from every day since ${s.since}, pattern or not. Faded rows have fewer than ${s.few} cases.</p></details></section>
+        <p class="strat-callout pat-warn">A pattern is useful only if it beats "usual" over many cases. With this many patterns, a few will look good by luck alone. Moves are measured from the close on the day the pattern appeared, before costs.</p>`;
+    } else if (!pat.error) {
+      out = `<div class="strat-empty"><p>The scan checks five years of daily prices against every candlestick, chart and indicator pattern in the library. It shows what appeared in the last ten trading days and what this stock did after each one in the past.</p><p>Options strategies are lessons only.</p></div>`;
+    }
+    return `<div class="strat-doc pat-scan">
+      <h1>Scan a stock for patterns</h1>
+      <form id="pat-form" class="watch-form">
+        <label class="field"><span>TICKER</span><input name="ticker" maxlength="15" required autocomplete="off" spellcheck="false" value="${escapeHtml(pat.ticker)}"></label>
+        <label class="field"><span>AS OF</span><input name="date" type="date" required max="${$('date').max}" value="${escapeHtml(pat.date)}"></label>
+        <button type="submit" class="run" ${pat.scanning ? 'disabled' : ''}>${pat.scanning ? 'SCANNING…' : 'SCAN'}</button>
+      </form>
+      ${pat.error ? `<p class="pat-error" role="alert">${escapeHtml(pat.error)}</p>` : ''}${out}</div>`;
+  }
+
+  function renderPatterns() {
+    const pat = state.pat;
+    if (!pat.ticker) { pat.ticker = $('ticker').value.trim().toUpperCase(); pat.date = $('date').value; }
+    renderPatternList();
+    const p = selectedPattern();
+    $('strat-detail').innerHTML = p ? patternDoc(p) : scanView();
+    $('pat-scan-open').classList.toggle('active', !p);
+    renderTutorContext();
+  }
+
+  // The tutor already understands strategies, so hand it a pattern in the same shape.
+  const patternForTutor = (p) => (p ? { name: p.name, builtin: true, category: `${p.family} pattern, ${p.bias}`, difficulty: p.difficulty, timeframe: p.timeframe, summary: p.summary,
+    how: `${p.family === 'options' ? 'Built from' : 'Spotted by'}: ${p.spot.join('; ')}`, entry: p.act, exit: p.wrong, risk: p.risk, bad_when: p.fails } : null);
+
+  function scanForTutor() {
+    const s = state.pat.scan;
+    if (state.view !== 'strategies' || state.pat.mode !== 'patterns' || !s) return null;
+    const line = (id, when) => { const p = patternById(id), r = s.record[id]; return `${p.name} (${p.bias}), ${when}; seen ${r.count} times in five years; 20 trading days later: ${recordText(p, r, 20)}`; };
+    const hits = s.recent.map((h) => line(h.id, `appeared ${h.date}`));
+    const p = selectedPattern();
+    if (p && p.scannable && !s.recent.some((h) => h.id === p.id)) hits.push(line(p.id, 'not on the chart recently'));
+    return { ticker: s.ticker, as_of: s.as_of, hits };
+  }
+
+  function onPatternClick(e) {
+    const open = e.target.closest('button[data-pattern]');
+    if (open) { selectPattern(open.dataset.pattern); return; }
+    const focus = e.target.closest('button[data-focus]');
+    if (focus) {
+      const id = focus.dataset.focus;
+      state.pat.focus = state.pat.focus === id ? null : id;
+      renderPatterns();
+      document.querySelector(`button[data-focus="${id}"]`).focus({ preventScroll: true });
+      return;
+    }
+    const b = e.target.closest('button[data-act^="pat-"]');
+    const p = selectedPattern();
+    if (!b || !p) return;
+    if (b.dataset.act === 'pat-ask') { setTutorOpen(true); askTutor(`Explain the "${p.name}" pattern to me with a simple example.`); }
+    if (b.dataset.act === 'pat-scan') selectPattern(null);
+    if (b.dataset.act === 'pat-copy') {
+      // A bearish pattern is a reason to sell, so it starts the exit rules and leaves the entry to the student.
+      const bearish = p.bias === 'bearish' && p.family !== 'options';
+      setPatternMode('lessons');
+      editStrategy({ name: `${p.name} (my version)`, category: p.family === 'chart' && !bearish ? 'Breakout' : 'Other', timeframe: p.timeframe, summary: p.summary,
+        entry: bearish ? [] : [...p.spot, ...p.act], exit: bearish ? p.spot : p.wrong, risk: p.risk, notes: '' });
+    }
+  }
+
   // ---------- scorecard ----------
   async function loadScorecard() {
     state.score.loading = true;
@@ -952,6 +1229,8 @@
     strategies: ['Which strategy suits a beginner?', 'Trend following vs mean reversion: what is the difference?', 'Why do strategies need exit rules?'],
     lesson: ['Explain this with a simple example', 'What could go wrong with this strategy?', 'Would this fit the stock I analysed?'],
     mine: ['Review my strategy: what is missing?', 'How could I test this before using real money?', 'Is my risk rule strong enough?'],
+    patterns: ['What do these scan results mean?', 'Do chart patterns actually work?', 'What does "usual" mean here?'],
+    pattern: ['Explain this pattern with a simple example', 'How reliable is this pattern?', 'What would prove this pattern wrong?'],
     scorecard: ['How do I read this scorecard?', 'Why compare with SPY instead of just profit?', 'How many calls before this means anything?'],
   };
   const TAB_NAMES = { market: 'Market', social: 'Social', news: 'News', fundamentals: 'Fundamentals', debate: 'Bull / Bear', trader: 'Trader', risk: 'Risk', final: 'Final' };
@@ -971,7 +1250,8 @@
       quote: q ? { last: q.last, change_pct: q.change_pct, as_of: q.as_of } : null,
       indicators: state.indicators,
       reports: state.reports,
-      strategy: state.view === 'strategies' ? selectedStrategy() : null,
+      strategy: state.view !== 'strategies' ? null : state.pat.mode === 'patterns' ? patternForTutor(selectedPattern()) : selectedStrategy(),
+      scan: scanForTutor(),
       scorecard: state.view === 'scorecard' ? state.score.data : null,
     };
   }
@@ -983,6 +1263,10 @@
     if (state.view === 'scorecard') {
       $('tutor-context').textContent = 'Looking at the Scorecard';
       key = 'scorecard';
+    } else if (state.view === 'strategies' && state.pat.mode === 'patterns') {
+      const p = selectedPattern(), s = state.pat.scan;
+      $('tutor-context').textContent = p ? `Looking at Patterns · ${p.name}` : s ? `Looking at the ${s.ticker} pattern scan` : 'Looking at the Pattern library';
+      key = p ? 'pattern' : 'patterns';
     } else if (state.view === 'strategies') {
       const s = selectedStrategy();
       $('tutor-context').textContent = s ? `Looking at Strategies · ${s.name}` : 'Looking at the Strategy library';
@@ -1115,7 +1399,10 @@
       document.querySelector('.reports').scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
     let saved = null;
-    try { saved = localStorage.getItem('ta-view'); } catch {}
+    try {
+      saved = localStorage.getItem('ta-view');
+      if (localStorage.getItem('ta-strat-mode') === 'patterns') state.pat.mode = 'patterns';
+    } catch {}
     setView(['room', 'strategies', 'scorecard'].includes(saved) ? saved : 'terminal');
     $('paper-refresh').addEventListener('click', () => { loadPaper(); if (state.plan) loadPlan(state.plan.ticker, state.plan.trade_date); });
     $('paper-kill').addEventListener('click', toggleKill);
@@ -1133,7 +1420,26 @@
       openHistory(b.dataset.ticker, b.dataset.date);
     });
     $('strat-detail').addEventListener('click', onStrategyAction);
-    $('strat-detail').addEventListener('submit', (e) => { e.preventDefault(); saveStrategy(e.target); });
+    $('strat-detail').addEventListener('click', onPatternClick);
+    $('strat-detail').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (e.target.id !== 'pat-form') { saveStrategy(e.target); return; }
+      state.pat.ticker = e.target.elements.ticker.value.trim().toUpperCase();
+      state.pat.date = e.target.elements.date.value;
+      runScan();
+    });
+    $('strat-mode').addEventListener('click', (e) => { const b = e.target.closest('button[data-mode]'); if (b) setPatternMode(b.dataset.mode); });
+    $('pat-scan-open').addEventListener('click', () => selectPattern(null));
+    $('pat-search').addEventListener('input', (e) => { state.pat.query = e.target.value; renderPatternList(); });
+    $('pat-bias').addEventListener('change', (e) => { state.pat.bias = e.target.value; renderPatternList(); });
+    $('pat-list').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-pattern]');
+      if (b) { selectPattern(b.dataset.pattern); return; }
+      const summary = e.target.closest('summary');
+      if (!summary || state.pat.query || state.pat.bias) return;
+      const d = summary.parentElement;
+      if (d.open) state.pat.open.delete(d.dataset.family); else state.pat.open.add(d.dataset.family);
+    });
     $('tutor-open').addEventListener('click', () => setTutorOpen(true));
     $('tutor-close').addEventListener('click', () => { setTutorOpen(false); $('tutor-open').focus(); });
     $('tutor-clear').addEventListener('click', () => { if (!state.tutor.busy) { state.tutor.messages = []; renderTutorLog(); renderTutorContext(); } });

@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from tradingagents.default_config import DEFAULT_CONFIG
 
-from . import broker, market, scorecard, trading, tradingview, watcher
+from . import broker, market, patterns, scorecard, trading, tradingview, watcher
 from .runs import ANALYSTS, PRESETS, RunManager, _error_message, available_presets, list_history, load_history
 
 STATIC = Path(__file__).parent / "static"
@@ -190,6 +190,26 @@ def strategies_delete(strategy_id: str):
     if not STRATEGY_ID_RE.match(strategy_id) or not delete_user_strategy(strategy_id):
         raise HTTPException(404, "Strategy not found")
     return {"deleted": strategy_id}
+
+
+# ---------- patterns ----------
+
+@app.get("/api/patterns")
+def patterns_library():
+    from tradingagents.teaching.patterns import pattern_library
+    return pattern_library()
+
+
+@app.get("/api/patterns/scan")
+async def patterns_scan(ticker: str, date: str):
+    ticker, date = _check(ticker, date)
+    try:
+        data = await run_in_threadpool(patterns.scan, ticker, date)
+    except patterns.PricesUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if not data:
+        raise HTTPException(404, f"Not enough price history for {ticker}. Check the ticker, or pick a later date.")
+    return data
 
 
 # ---------- scorecard ----------
