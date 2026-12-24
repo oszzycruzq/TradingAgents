@@ -259,6 +259,17 @@ Put API keys in `.env` (`ANTHROPIC_API_KEY`, and optionally `OPENAI_API_KEY`, `G
 
 The decision shown is the Portfolio Manager's 5-tier rating read as a direction (Buy/Overweight → BUY, Hold → HOLD, Underweight/Sell → SELL). Alpaca paper trading (`ALPACA_API_KEY`, `ALPACA_SECRET_KEY`, `ALPACA_PAPER=true`) only ever places paper orders, keeps its hard risk limits, and acts only on a clear Buy or Sell rating, never on a lean. Every buy carries a stop-loss and a take-profit that stay active, overnight included, until one triggers or they are cancelled.
 
+### On your phone
+
+The app runs on your computer and your phone opens it over a private network, so the computer must stay on and awake with the app running.
+
+1. Put a PIN of 6 to 12 digits in `.env` as `TA_WEB_PIN` and restart the app. Without a PIN, only this computer can open it.
+2. Install [Tailscale](https://tailscale.com/download) on the computer and the phone, and sign in to the same account on both.
+3. On the computer run `tailscale serve --bg 8000`. It prints a private `https://` address that only your own devices can open. Don't use `tailscale funnel` or another public tunnel.
+4. Open that address on the phone, enter the PIN, and choose Add to Home Screen from the browser's share or menu button.
+
+A device stays signed in for 30 days, or until you press LOCK or restart the app. Five wrong PINs in a row start a wait that doubles with each further miss, up to an hour.
+
 ### Account risk
 
 The Account Risk panel sits under the paper account. It shows how far the account is below its peak, how much today's holdings would have moved on a normal and on a bad day over the past year, how closely the holdings move together, and what would be lost if every open stop-loss were hit. Shares without an open stop are flagged. It only reads the account.

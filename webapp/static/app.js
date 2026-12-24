@@ -60,6 +60,7 @@
 
   async function getJSON(url, opts) {
     const res = await fetch(url, opts);
+    if (res.status === 401) location.replace('/login');  // signed out, or the app was restarted
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(body.detail || `Request failed (${res.status})`);
     return body;
@@ -1380,6 +1381,7 @@
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ preset: $('preset').value, messages: state.tutor.messages, context: tutorContext() }),
       });
+      if (res.status === 401) location.replace('/login');
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
         throw new Error(typeof body.detail === 'string' ? body.detail : `Request failed (${res.status})`);
@@ -1413,12 +1415,16 @@
     try {
       const cfg = await getJSON('/api/config');
       $('preset').innerHTML = cfg.presets.map((p) => `<option value="${p.id}" ${p.available ? '' : 'disabled'}>${escapeHtml(p.label)}${p.available ? '' : ' (no key)'}</option>`).join('');
+      $('lock').hidden = !cfg.pin;
       const first = cfg.presets.find((p) => p.available);
       if (first) $('preset').value = first.id;
       else showBanner('No API keys found. Add ANTHROPIC_API_KEY (or another provider key) to .env and restart.');
     } catch (err) { showBanner(`Can't reach the server: ${err.message}`); }
 
     $('run-form').addEventListener('submit', startRun);
+    $('lock').addEventListener('click', async () => {
+      try { await getJSON('/api/logout', { method: 'POST' }); location.replace('/login'); } catch (err) { showBanner(`Couldn't lock: ${err.message}`); }
+    });
     $('tabs').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-tab]');
       if (b) { state.tab = b.dataset.tab; renderReport(); }
@@ -1436,7 +1442,7 @@
     }));
     document.querySelector('.view-toggle').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-view]');
-      if (b) setView(b.dataset.view);
+      if (b) { setView(b.dataset.view); window.scrollTo({ top: 0 }); }
     });
     document.querySelector('.pills').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-debate]');

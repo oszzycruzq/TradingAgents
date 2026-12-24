@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from tradingagents.default_config import DEFAULT_CONFIG
 
-from . import broker, market, patterns, risk, scorecard, trading, tradingview, watcher
+from . import broker, lock, market, patterns, risk, scorecard, trading, tradingview, watcher
 from .runs import (
     ANALYSTS,
     PRESETS,
@@ -30,6 +30,7 @@ STATIC = Path(__file__).parent / "static"
 TICKER_RE = re.compile(r"^[A-Z0-9.\-^=]{1,15}$")
 
 app = FastAPI(title="TradingAgents")
+app.add_middleware(lock.Lock)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 runs = RunManager()
 
@@ -52,9 +53,19 @@ def index():
     return FileResponse(STATIC / "index.html")
 
 
+@app.get("/login")
+def login_page():
+    return FileResponse(STATIC / "login.html")
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+
+
 @app.get("/api/config")
 def config():
-    return {"presets": available_presets(), "analysts": ANALYSTS}
+    return {"presets": available_presets(), "analysts": ANALYSTS, "pin": lock.status() == "on"}
 
 
 @app.get("/api/quote")
