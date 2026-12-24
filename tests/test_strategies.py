@@ -1,13 +1,18 @@
 """Tests for the strategy library. Run: python -m unittest discover tests -v"""
 
-import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from tradingagents.teaching.strategies import (
-    BUILTIN, CATEGORIES, DIFFICULTIES, builtin_strategies, clean_strategy, delete_user_strategy,
-    load_user_strategies, save_user_strategy,
+    BUILTIN,
+    CATEGORIES,
+    DIFFICULTIES,
+    builtin_strategies,
+    clean_strategy,
+    delete_user_strategy,
+    load_user_strategies,
+    save_user_strategy,
 )
 from tradingagents.teaching.tutor import build_messages
 

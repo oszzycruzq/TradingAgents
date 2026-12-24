@@ -16,7 +16,15 @@ from pydantic import BaseModel, Field
 from tradingagents.default_config import DEFAULT_CONFIG
 
 from . import broker, market, patterns, scorecard, trading, tradingview, watcher
-from .runs import ANALYSTS, PRESETS, RunManager, _error_message, available_presets, list_history, load_history
+from .runs import (
+    ANALYSTS,
+    PRESETS,
+    RunManager,
+    _error_message,
+    available_presets,
+    list_history,
+    load_history,
+)
 
 STATIC = Path(__file__).parent / "static"
 TICKER_RE = re.compile(r"^[A-Z0-9.\-^=]{1,15}$")
@@ -33,7 +41,7 @@ def _check(ticker: str, trade_date: str) -> tuple[str, str]:
     try:
         parsed = date.fromisoformat(trade_date)
     except ValueError:
-        raise HTTPException(400, "Date must be YYYY-MM-DD")
+        raise HTTPException(400, "Date must be YYYY-MM-DD") from None
     if parsed > date.today():
         raise HTTPException(400, "Date can't be in the future")
     return ticker, trade_date
@@ -69,8 +77,8 @@ async def news(ticker: str, date: str, look_back: int = 7):
     ticker, date = _check(ticker, date)
     try:
         report = await run_in_threadpool(market.get_news_sentiment, ticker, date, max(1, min(look_back, 30)))
-    except EnvironmentError as exc:
-        raise HTTPException(503, str(exc))
+    except OSError as exc:
+        raise HTTPException(503, str(exc)) from exc
     return report or {"articles": []}
 
 
@@ -152,7 +160,11 @@ class StrategyRequest(BaseModel):
 
 @app.get("/api/strategies")
 def strategies_list():
-    from tradingagents.teaching.strategies import CATEGORIES, builtin_strategies, load_user_strategies
+    from tradingagents.teaching.strategies import (
+        CATEGORIES,
+        builtin_strategies,
+        load_user_strategies,
+    )
     try:
         mine = load_user_strategies()
     except (ValueError, OSError):
@@ -167,9 +179,9 @@ def _strategy_save(req: StrategyRequest, strategy_id: str | None):
     try:
         return save_user_strategy(req.model_dump(), strategy_id)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, str(exc)) from exc
     except KeyError:
-        raise HTTPException(404, "Strategy not found")
+        raise HTTPException(404, "Strategy not found") from None
 
 
 @app.post("/api/strategies")
@@ -260,7 +272,7 @@ def tutor(req: TutorRequest):
     try:
         build_messages(req.context, history)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, str(exc)) from exc
     llm = _tutor_llm(req.preset)
 
     def answer():
@@ -279,7 +291,7 @@ def _broker_call(fn, *args):
     try:
         return fn(*args)
     except broker.BrokerError as exc:
-        raise HTTPException(503, str(exc))
+        raise HTTPException(503, str(exc)) from exc
 
 
 class TradeRequest(BaseModel):

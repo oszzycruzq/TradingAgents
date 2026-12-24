@@ -77,7 +77,7 @@ class BuildMessagesTest(unittest.TestCase):
             build_messages({}, [])
 
     def test_huge_reports_are_capped(self):
-        big = {k: "x" * 50000 for k in ("market", "social", "news", "fundamentals", "bull", "bear", "final")}
+        big = dict.fromkeys(("market", "social", "news", "fundamentals", "bull", "bear", "final"), "x" * 50000)
         system = build_messages({"reports": big}, [{"role": "user", "content": "q"}])[0][1]
         self.assertLess(len(system), MAX_CONTEXT_CHARS + 10000)
         self.assertIn("[left out for length]", system)

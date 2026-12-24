@@ -4,6 +4,7 @@ The agents only propose. Every order passes the checks below in plain code, and 
 user places it with a click. Limits come from .env (see LIMIT_DEFAULTS).
 """
 
+import contextlib
 import json
 import math
 import os
@@ -61,10 +62,8 @@ def _log_entries() -> list[dict]:
         return []
     rows = []
     for line in ORDER_LOG.read_text(encoding="utf-8").splitlines():
-        try:
+        with contextlib.suppress(ValueError):
             rows.append(json.loads(line))
-        except ValueError:
-            pass
     return rows
 
 

@@ -1,5 +1,4 @@
-from tradingview_ta import TA_Handler, Interval, Exchange
-
+from tradingview_ta import Interval, TA_Handler
 
 # Map of common exchanges to try for US stocks
 _US_EXCHANGES = ["NASDAQ", "NYSE", "AMEX", "OTC"]

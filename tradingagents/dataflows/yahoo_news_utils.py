@@ -1,5 +1,6 @@
+from datetime import UTC, datetime
+
 import feedparser
-from datetime import datetime, timezone
 from dateutil.relativedelta import relativedelta
 
 
@@ -7,7 +8,7 @@ def _parse_entry_date(entry) -> datetime | None:
     for attr in ("published_parsed", "updated_parsed"):
         t = getattr(entry, attr, None)
         if t:
-            return datetime(*t[:6], tzinfo=timezone.utc)
+            return datetime(*t[:6], tzinfo=UTC)
     return None
 
 
@@ -24,7 +25,7 @@ def get_yahoo_finance_news(ticker: str, curr_date: str, look_back_days: int = 7)
         Formatted string of headlines + summaries, or empty string.
     """
     end_dt = datetime.strptime(curr_date, "%Y-%m-%d").replace(
-        hour=23, minute=59, second=59, tzinfo=timezone.utc
+        hour=23, minute=59, second=59, tzinfo=UTC
     )
     start_dt = end_dt - relativedelta(days=look_back_days)
 

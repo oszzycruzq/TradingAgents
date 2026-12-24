@@ -1,7 +1,8 @@
-import feedparser
-from datetime import datetime, timezone
-from dateutil.relativedelta import relativedelta
 import urllib.parse
+from datetime import UTC, datetime
+
+import feedparser
+from dateutil.relativedelta import relativedelta
 
 
 def get_google_news_rss(query: str, curr_date: str, look_back_days: int = 7) -> str:
@@ -17,7 +18,7 @@ def get_google_news_rss(query: str, curr_date: str, look_back_days: int = 7) -> 
         Formatted string of headlines + snippets, or empty string.
     """
     end_dt = datetime.strptime(curr_date, "%Y-%m-%d").replace(
-        hour=23, minute=59, second=59, tzinfo=timezone.utc
+        hour=23, minute=59, second=59, tzinfo=UTC
     )
     start_dt = end_dt - relativedelta(days=look_back_days)
 
@@ -36,7 +37,7 @@ def get_google_news_rss(query: str, curr_date: str, look_back_days: int = 7) -> 
     for entry in feed.entries:
         pub_parsed = getattr(entry, "published_parsed", None)
         if pub_parsed:
-            pub_dt = datetime(*pub_parsed[:6], tzinfo=timezone.utc)
+            pub_dt = datetime(*pub_parsed[:6], tzinfo=UTC)
             if not (start_dt <= pub_dt <= end_dt):
                 continue
             date_str = pub_dt.strftime("%Y-%m-%d")
