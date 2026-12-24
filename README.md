@@ -257,7 +257,37 @@ python -m webapp --port 9000 --no-browser
 
 Put API keys in `.env` (`ANTHROPIC_API_KEY`, and optionally `OPENAI_API_KEY`, `GOOGLE_API_KEY`). Model presets without a key are disabled in the UI.
 
-The decision shown is the Portfolio Manager's 5-tier rating read as a direction (Buy/Overweight → BUY, Hold → HOLD, Underweight/Sell → SELL). Alpaca paper trading (`ALPACA_API_KEY`, `ALPACA_SECRET_KEY`, `ALPACA_PAPER=true`) only ever places paper orders, keeps its hard risk limits, and acts only on a clear Buy or Sell rating, never on a lean.
+The decision shown is the Portfolio Manager's 5-tier rating read as a direction (Buy/Overweight → BUY, Hold → HOLD, Underweight/Sell → SELL). Alpaca paper trading (`ALPACA_API_KEY`, `ALPACA_SECRET_KEY`, `ALPACA_PAPER=true`) only ever places paper orders, keeps its hard risk limits, and acts only on a clear Buy or Sell rating, never on a lean. Every buy carries a stop-loss and a take-profit that stay active, overnight included, until one triggers or they are cancelled.
+
+### Account risk
+
+The Account Risk panel sits under the paper account. It shows how far the account is below its peak, how much today's holdings would have moved on a normal and on a bad day over the past year, how closely the holdings move together, and what would be lost if every open stop-loss were hit. Shares without an open stop are flagged. It only reads the account.
+
+### Pattern library and scanner
+
+The Strategies page has a Patterns side: lessons with diagrams for candlestick patterns, chart patterns, indicator signals and options strategies, and a scanner. The scanner checks a stock's last five years of daily prices for the first three families, shows what appeared in the last ten trading days, and compares what the stock did after each pattern with what it did after any day. It only informs: it never places an order. Options strategies are lessons only, with estimated example prices.
+
+### TradingView alerts (paper only)
+
+A TradingView alert can place an Alpaca paper order, through the same risk limits and kill switch as the Paper Account panel. The alerts arrive at a separate listener, so a tunnel only ever exposes that, never the web UI:
+
+```bash
+python -m webapp.tradingview          # http://127.0.0.1:8001/tradingview
+```
+
+1. In `.env`, set `TA_TV_WEBHOOK_SECRET` to a long random string. Until it is set, alerts are refused. Alerts are only checked and logged until you also set `TA_TV_AUTOTRADE=true`.
+2. Give TradingView a public HTTPS address for port 8001, for example with `cloudflared tunnel --url http://localhost:8001` or `ngrok http 8001`. TradingView webhooks need a paid plan and two-factor sign-in.
+3. In the alert, set the webhook URL to `https://<tunnel address>/tradingview` and the message to:
+
+```json
+{"secret": "<your secret>", "ticker": "{{ticker}}", "action": "{{strategy.order.action}}", "time": "{{timenow}}", "id": "{{strategy.order.id}}-{{timenow}}"}
+```
+
+For an alert that isn't from a strategy, write `"buy"` or `"sell"` as the action. A sell closes the long position; short selling stays off. Each alert trades at most once, only while the market is open, and is ignored once older than `TA_TV_MAX_AGE_SEC` (default 120). Shares bought by an alert are sold `TA_CLOSE_ALERTS_MIN_BEFORE` minutes before the close (default 10, 0 to hold them), as long as the listener is running; if it wasn't, they are sold when it next runs with the market open. Every alert is logged to `eval_results/paper_trading/tradingview_alerts.jsonl`, and the web UI lists the latest at `/api/tradingview`.
+
+### Price watches (no TradingView plan needed)
+
+The Price Watches panel in the web UI does the same job without webhooks: "buy PFE when it crosses 26.45". The listener (`python -m webapp.tradingview`) checks prices on Alpaca's free IEX feed every 5 seconds while the market is open, and a watch that goes off is treated like an alert: same limits and risk checks, sold before the close, and only logged unless `TA_TV_AUTOTRADE=true`. Each watch goes off once. IEX is one exchange, so prices can differ slightly from TradingView's, and a very brief touch can be missed.
 
 ### Teaching mode
 

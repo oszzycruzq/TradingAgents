@@ -1,7 +1,6 @@
 """Tests for the teaching layer. Run: python -m unittest discover tests -v"""
 
 import io
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,7 +10,13 @@ from rich.console import Console
 from tradingagents.default_config import DEFAULT_CONFIG
 from tradingagents.teaching.glossary import GLOSSARY, detect_terms, highlight
 from tradingagents.teaching.log import load_predictions, log_prediction
-from tradingagents.teaching.predict import Prediction, compare, desk_decision, parse_call, parse_comparison
+from tradingagents.teaching.predict import (
+    Prediction,
+    compare,
+    desk_decision,
+    parse_call,
+    parse_comparison,
+)
 from tradingagents.teaching.render import render_comparison, terms_panel
 
 

@@ -56,6 +56,8 @@ in the run, say so plainly, then give general background and label it as general
 - Be honest that the agents can be wrong, and point out weak or one-sided reasoning when you see it.
 - On the Strategies page, teach the strategy on screen. When the student wrote it, review it like a coach: say \
 what is clear, what is missing (exit rules, a stop-loss, position size) and how they could test it on paper first.
+- For chart, candlestick and indicator patterns, be frank that the evidence they predict prices is weak, and that a \
+good record on a few past cases is often luck. Always compare a pattern's record with the stock's usual move.
 - This is a learning tool and a simulation. Do not tell the student what to do with their own money.
 - Where it helps, end with one short question that checks their understanding or invites them to look at something \
 on screen."""
@@ -76,6 +78,9 @@ def _screen(ctx: dict) -> str:
         return "\n".join(lines)
     if ctx.get("view") == "strategies":
         strategy = _strategy(ctx.get("strategy"))
+        scan = _scan(ctx.get("scan"))
+        if scan:
+            lines.append(scan)
         lines.append("Strategy open on screen:\n" + strategy if strategy else "No strategy is open; the student sees the list.")
         return "\n".join(lines)
     tab = ctx.get("tab")
@@ -113,6 +118,14 @@ def _strategy(strategy) -> str:
         if items:
             lines.append(f"{label}: " + "; ".join(items))
     return _clip("\n".join(lines), 8000)
+
+
+def _scan(scan) -> str:
+    if not isinstance(scan, dict) or not scan.get("ticker"):
+        return ""
+    hits = [h for h in scan.get("hits") or [] if isinstance(h, str)]
+    return _clip(f"Pattern scan of {scan['ticker']} as of {scan.get('as_of', '?')} (a rule-based scan, not a prediction):\n"
+                 + ("\n".join(f"- {h}" for h in hits) or "- no patterns in the last few days"), 6000)
 
 
 def _scorecard(sc) -> str:

@@ -1,20 +1,20 @@
 """Market data for the web UI: price history, technical indicators, news sentiment."""
 
-from datetime import datetime, timedelta
 import threading
+from datetime import datetime, timedelta
 
 import pandas as pd
 import yfinance as yf
 from stockstats import wrap
 
+from tradingagents.dataflows.bloomberg_utils import get_bloomberg_news
+from tradingagents.dataflows.google_news_rss_utils import get_google_news_rss
 from tradingagents.dataflows.sentiment_utils import (
     analyze_articles_sentiment,
     parse_articles_from_news_str,
 )
-from tradingagents.dataflows.google_news_rss_utils import get_google_news_rss
-from tradingagents.dataflows.yahoo_news_utils import get_yahoo_finance_news
-from tradingagents.dataflows.bloomberg_utils import get_bloomberg_news
 from tradingagents.dataflows.wsj_utils import get_wsj_news
+from tradingagents.dataflows.yahoo_news_utils import get_yahoo_finance_news
 
 _cache: dict = {}
 _cache_lock = threading.Lock()
@@ -74,7 +74,10 @@ def get_indicators(ticker: str, end_date: str) -> list[dict]:
     if len(df) < 30:
         return []
     s = wrap(df.rename(columns=str.lower).copy())
-    last = lambda col: float(s[col].iloc[-1])
+
+    def last(col):
+        return float(s[col].iloc[-1])
+
     close = last("close")
     rows = []
 

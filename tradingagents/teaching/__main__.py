@@ -56,7 +56,9 @@ def main(argv=None):
         "max_debate_rounds": args.rounds, "max_risk_discuss_rounds": args.rounds, "teaching_mode": True,
     })
 
-    from tradingagents.graph.trading_graph import TradingAgentsGraph  # slow import, after the questions
+    from tradingagents.graph.trading_graph import (
+        TradingAgentsGraph,  # slow import, after the questions
+    )
 
     graph = TradingAgentsGraph([a.strip() for a in args.analysts.split(",")], config=config)
     with console.status(f"The agents are analyzing {ticker} on {args.date} (about 5 minutes)..."):

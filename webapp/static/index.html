@@ -94,6 +94,29 @@
       </div>
     </section>
 
+    <section id="risk" class="panel paper" aria-labelledby="risk-title" hidden>
+      <div class="paper-head"><div id="risk-title" class="eyebrow">ACCOUNT RISK · PAPER</div></div>
+      <div id="risk-body" class="risk-body"></div>
+    </section>
+
+    <section class="panel paper" aria-labelledby="watch-title">
+      <div class="paper-head">
+        <div id="watch-title" class="eyebrow">PRICE WATCHES</div>
+        <span id="watch-state" class="chip"></span>
+      </div>
+      <form id="watch-form" class="watch-form">
+        <label class="field"><span>ACTION</span><select id="watch-action"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>
+        <label class="field"><span>TICKER</span><input id="watch-ticker" maxlength="10" placeholder="PFE" autocomplete="off" required></label>
+        <label class="field"><span>WHEN</span><select id="watch-direction"><option value="cross">it crosses</option><option value="above">it rises to</option><option value="below">it falls to</option></select></label>
+        <label class="field"><span>$</span><input id="watch-price" type="number" min="0.01" step="0.01" placeholder="26.45" required></label>
+        <button type="submit" class="ghost">ADD WATCH</button>
+      </form>
+      <p id="watch-note" class="trade-note"></p>
+      <div class="paper-table watch-table">
+        <table><thead><tr><th>Stock</th><th class="l">Watch</th><th class="l">Status</th><th></th></tr></thead><tbody id="watch-list"></tbody></table>
+      </div>
+    </section>
+
     <section class="panel reports">
       <div class="tabs" role="tablist" id="tabs">
         <button role="tab" data-tab="market" class="active">MARKET</button>
@@ -156,6 +179,11 @@
 </div>
 <div id="strategies" class="strategies" hidden>
   <aside class="strat-list">
+    <div id="strat-mode" class="strat-mode" role="group" aria-label="Library">
+      <button type="button" data-mode="lessons" class="active" aria-pressed="true">STRATEGIES</button>
+      <button type="button" data-mode="patterns" aria-pressed="false">PATTERNS</button>
+    </div>
+    <div id="strat-lessons" class="strat-pane">
     <div class="strat-intro">
       <div class="eyebrow">STRATEGY LIBRARY</div>
       <p>A strategy is a set of rules for when to buy, when to sell, and how much you're willing to lose. Learn the classics, then write your own.</p>
@@ -167,6 +195,21 @@
       <button type="button" id="strat-new" class="ghost small-btn">+ NEW</button>
     </div>
     <ul id="strat-mine" class="strat-items"></ul>
+    </div>
+    <div id="strat-patterns" class="strat-pane" hidden>
+      <div class="strat-intro">
+        <div class="eyebrow">PATTERN LIBRARY</div>
+        <p>Shapes and signals traders look for. Learn one, or scan a stock to see which are on its chart now.</p>
+      </div>
+      <button type="button" id="pat-scan-open" class="pat-scan-open">SCAN A STOCK</button>
+      <div class="pat-filters">
+        <input id="pat-search" type="search" placeholder="Search patterns" aria-label="Search patterns" autocomplete="off">
+        <select id="pat-bias" aria-label="Direction">
+          <option value="">All</option><option value="bullish">Bullish</option><option value="bearish">Bearish</option><option value="neutral">Neutral</option>
+        </select>
+      </div>
+      <div id="pat-list"></div>
+    </div>
   </aside>
   <main id="strat-detail" class="strat-detail" aria-live="polite"></main>
 </div>

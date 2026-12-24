@@ -1,8 +1,7 @@
-import feedparser
-from datetime import datetime, timezone
-from dateutil.relativedelta import relativedelta
-import time
+from datetime import UTC, datetime
 
+import feedparser
+from dateutil.relativedelta import relativedelta
 
 BLOOMBERG_FEEDS = {
     "markets":   "https://feeds.bloomberg.com/markets/news.rss",
@@ -18,7 +17,7 @@ def _parse_entry_date(entry) -> datetime | None:
     for attr in ("published_parsed", "updated_parsed"):
         t = getattr(entry, attr, None)
         if t:
-            return datetime(*t[:6], tzinfo=timezone.utc)
+            return datetime(*t[:6], tzinfo=UTC)
     return None
 
 
@@ -36,7 +35,7 @@ def get_bloomberg_news(query: str, curr_date: str, look_back_days: int = 7) -> s
         Formatted string of matching headlines + summaries, or empty string.
     """
     end_dt = datetime.strptime(curr_date, "%Y-%m-%d").replace(
-        hour=23, minute=59, second=59, tzinfo=timezone.utc
+        hour=23, minute=59, second=59, tzinfo=UTC
     )
     start_dt = end_dt - relativedelta(days=look_back_days)
     query_lower = query.lower()
@@ -80,7 +79,7 @@ def get_bloomberg_global_news(curr_date: str, look_back_days: int = 7) -> str:
     without any keyword filter — suitable for macro / global news.
     """
     end_dt = datetime.strptime(curr_date, "%Y-%m-%d").replace(
-        hour=23, minute=59, second=59, tzinfo=timezone.utc
+        hour=23, minute=59, second=59, tzinfo=UTC
     )
     start_dt = end_dt - relativedelta(days=look_back_days)
 

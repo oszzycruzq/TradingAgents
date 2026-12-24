@@ -1,8 +1,9 @@
-import os
 import json
-import anthropic
+import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import TypedDict
+
+import anthropic
 
 
 class ArticleSentiment(TypedDict):
@@ -91,7 +92,7 @@ def analyze_articles_sentiment(
     """
     api_key = os.environ.get("ANTHROPIC_API_KEY")
     if not api_key:
-        raise EnvironmentError("ANTHROPIC_API_KEY not set.")
+        raise OSError("ANTHROPIC_API_KEY not set.")
 
     client = anthropic.Anthropic(api_key=api_key)
 
@@ -104,7 +105,7 @@ def analyze_articles_sentiment(
         results = list(pool.map(_score, articles))
 
     scored: list[ArticleSentiment] = []
-    for art, result in zip(articles, results):
+    for art, result in zip(articles, results, strict=True):
         title = art.get("title", "")
 
         scored.append(

@@ -3,28 +3,34 @@ TradingAgents Sentiment Dashboard
 Run with: streamlit run dashboard/app.py
 """
 
-import sys
+# The project path and .env must be loaded before the imports that use them.
+# ruff: noqa: E402
+
 import os
+import sys
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from dotenv import load_dotenv
+
 load_dotenv()
 
-import streamlit as st
-import plotly.graph_objects as go
-import plotly.express as px
-import pandas as pd
-from datetime import date, datetime
+from datetime import date
 
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import streamlit as st
+
+from tradingagents.dataflows.bloomberg_utils import get_bloomberg_news
+from tradingagents.dataflows.google_news_rss_utils import get_google_news_rss
 from tradingagents.dataflows.sentiment_utils import (
     analyze_articles_sentiment,
     parse_articles_from_news_str,
 )
 from tradingagents.dataflows.tradingview_utils import get_tradingview_analysis
-from tradingagents.dataflows.google_news_rss_utils import get_google_news_rss
-from tradingagents.dataflows.yahoo_news_utils import get_yahoo_finance_news
-from tradingagents.dataflows.bloomberg_utils import get_bloomberg_news
 from tradingagents.dataflows.wsj_utils import get_wsj_news
+from tradingagents.dataflows.yahoo_news_utils import get_yahoo_finance_news
 
 # ── Page config ──────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -116,7 +122,7 @@ def sentiment_gauge(score: float, label: str):
             },
         },
     ))
-    fig.update_layout(height=220, margin=dict(t=40, b=10, l=20, r=20))
+    fig.update_layout(height=220, margin={"t": 40, "b": 10, "l": 20, "r": 20})
     return fig
 
 
@@ -134,7 +140,7 @@ def tv_bar_chart(data: dict):
         title="Signal Count",
         yaxis_title="Indicators",
         height=250,
-        margin=dict(t=40, b=10, l=10, r=10),
+        margin={"t": 40, "b": 10, "l": 10, "r": 10},
         showlegend=False,
     )
     return fig
@@ -150,13 +156,13 @@ def sentiment_distribution_pie(report):
         hole=0.4,
         textinfo="label+percent",
     ))
-    fig.update_layout(height=250, margin=dict(t=10, b=10, l=10, r=10), showlegend=False)
+    fig.update_layout(height=250, margin={"t": 10, "b": 10, "l": 10, "r": 10}, showlegend=False)
     return fig
 
 
 # ── Main content ──────────────────────────────────────────────────────────────
 
-st.title(f"📈 TradingAgents Dashboard")
+st.title("📈 TradingAgents Dashboard")
 
 if not run_btn:
     st.info("Enter a ticker in the sidebar and click **Analyze** to start.")
@@ -215,7 +221,7 @@ with tab_sent:
                 title="Distribution of Article Scores",
             )
             fig_hist.add_vline(x=0, line_dash="dash", line_color="white")
-            fig_hist.update_layout(height=220, margin=dict(t=40, b=10))
+            fig_hist.update_layout(height=220, margin={"t": 40, "b": 10})
             st.plotly_chart(fig_hist, use_container_width=True)
     else:
         st.warning(f"No news articles found for **{ticker}** in the selected window.")

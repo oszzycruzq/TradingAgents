@@ -6,6 +6,7 @@ import re
 from datetime import date
 from pathlib import Path
 
+import requests
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
@@ -14,8 +15,16 @@ from pydantic import BaseModel, Field
 
 from tradingagents.default_config import DEFAULT_CONFIG
 
-from . import broker, market, scorecard, trading
-from .runs import ANALYSTS, PRESETS, RunManager, _error_message, available_presets, list_history, load_history
+from . import broker, market, patterns, risk, scorecard, trading, tradingview, watcher
+from .runs import (
+    ANALYSTS,
+    PRESETS,
+    RunManager,
+    _error_message,
+    available_presets,
+    list_history,
+    load_history,
+)
 
 STATIC = Path(__file__).parent / "static"
 TICKER_RE = re.compile(r"^[A-Z0-9.\-^=]{1,15}$")
@@ -32,7 +41,7 @@ def _check(ticker: str, trade_date: str) -> tuple[str, str]:
     try:
         parsed = date.fromisoformat(trade_date)
     except ValueError:
-        raise HTTPException(400, "Date must be YYYY-MM-DD")
+        raise HTTPException(400, "Date must be YYYY-MM-DD") from None
     if parsed > date.today():
         raise HTTPException(400, "Date can't be in the future")
     return ticker, trade_date
@@ -68,8 +77,8 @@ async def news(ticker: str, date: str, look_back: int = 7):
     ticker, date = _check(ticker, date)
     try:
         report = await run_in_threadpool(market.get_news_sentiment, ticker, date, max(1, min(look_back, 30)))
-    except EnvironmentError as exc:
-        raise HTTPException(503, str(exc))
+    except OSError as exc:
+        raise HTTPException(503, str(exc)) from exc
     return report or {"articles": []}
 
 
@@ -151,7 +160,11 @@ class StrategyRequest(BaseModel):
 
 @app.get("/api/strategies")
 def strategies_list():
-    from tradingagents.teaching.strategies import CATEGORIES, builtin_strategies, load_user_strategies
+    from tradingagents.teaching.strategies import (
+        CATEGORIES,
+        builtin_strategies,
+        load_user_strategies,
+    )
     try:
         mine = load_user_strategies()
     except (ValueError, OSError):
@@ -166,9 +179,9 @@ def _strategy_save(req: StrategyRequest, strategy_id: str | None):
     try:
         return save_user_strategy(req.model_dump(), strategy_id)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, str(exc)) from exc
     except KeyError:
-        raise HTTPException(404, "Strategy not found")
+        raise HTTPException(404, "Strategy not found") from None
 
 
 @app.post("/api/strategies")
@@ -189,6 +202,26 @@ def strategies_delete(strategy_id: str):
     if not STRATEGY_ID_RE.match(strategy_id) or not delete_user_strategy(strategy_id):
         raise HTTPException(404, "Strategy not found")
     return {"deleted": strategy_id}
+
+
+# ---------- patterns ----------
+
+@app.get("/api/patterns")
+def patterns_library():
+    from tradingagents.teaching.patterns import pattern_library
+    return pattern_library()
+
+
+@app.get("/api/patterns/scan")
+async def patterns_scan(ticker: str, date: str):
+    ticker, date = _check(ticker, date)
+    try:
+        data = await run_in_threadpool(patterns.scan, ticker, date)
+    except patterns.PricesUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if not data:
+        raise HTTPException(404, f"Not enough price history for {ticker}. Check the ticker, or pick a later date.")
+    return data
 
 
 # ---------- scorecard ----------
@@ -239,7 +272,7 @@ def tutor(req: TutorRequest):
     try:
         build_messages(req.context, history)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, str(exc)) from exc
     llm = _tutor_llm(req.preset)
 
     def answer():
@@ -258,7 +291,7 @@ def _broker_call(fn, *args):
     try:
         return fn(*args)
     except broker.BrokerError as exc:
-        raise HTTPException(503, str(exc))
+        raise HTTPException(503, str(exc)) from exc
 
 
 class TradeRequest(BaseModel):
@@ -282,6 +315,13 @@ async def paper_summary():
     return {"configured": True, **await run_in_threadpool(_broker_call, trading.summary)}
 
 
+@app.get("/api/paper/risk")
+async def paper_risk():
+    if not broker.configured():
+        return {"configured": False}
+    return {"configured": True, **await run_in_threadpool(_broker_call, risk.report)}
+
+
 @app.post("/api/paper/plan")
 async def paper_plan(req: TradeRequest):
     return await run_in_threadpool(_broker_call, trading.plan, *_saved_decision(req))
@@ -300,3 +340,47 @@ async def paper_kill():
 @app.post("/api/paper/resume")
 def paper_resume():
     return trading.resume()
+
+
+@app.get("/api/tradingview")
+def tradingview_alerts():
+    """Status and recent alerts. Alerts arrive at the separate listener: python -m webapp.tradingview"""
+    return {**tradingview.status(), "alerts": tradingview.recent()}
+
+
+class WatchRequest(BaseModel):
+    ticker: str = Field(max_length=20)
+    action: str = Field(max_length=10)
+    price: float
+    direction: str = Field("cross", max_length=10)
+
+
+def _listener() -> dict:
+    """What the running listener says about itself: it does the watching, with its own settings."""
+    try:
+        res = requests.get("http://127.0.0.1:8001/health", timeout=2)
+        return res.json() if res.ok else {}
+    except (requests.RequestException, ValueError):
+        return {}
+
+
+@app.get("/api/watches")
+def watches_list():
+    live = _listener()
+    return {"running": bool(live.get("price_watch")), "autotrade": bool(live.get("autotrade")),
+            "watches": watcher.watches()[:20]}
+
+
+@app.post("/api/watches")
+def watches_add(req: WatchRequest):
+    try:
+        return _broker_call(watcher.add, req.ticker, req.action, req.price, req.direction)
+    except watcher.WatchError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.delete("/api/watches/{watch_id}")
+def watches_remove(watch_id: str):
+    if not watcher.remove(watch_id):
+        raise HTTPException(404, "That watch is already gone")
+    return {"removed": watch_id}

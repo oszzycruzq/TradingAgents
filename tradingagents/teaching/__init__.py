@@ -4,7 +4,7 @@ Only used when config["teaching_mode"] is True; the trading graph itself is unch
 """
 
 from .glossary import GLOSSARY, detect_terms, highlight
-from .log import log_prediction, load_predictions
+from .log import load_predictions, log_prediction
 from .predict import Prediction, ask_prediction, compare, desk_decision
 
 __all__ = [
