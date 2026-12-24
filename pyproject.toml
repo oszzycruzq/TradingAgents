@@ -68,7 +68,7 @@ include = ["tradingagents*", "cli*", "webapp*"]
 [tool.setuptools.package-data]
 cli = ["static/*"]
 tradingagents = ["assets/*.svg"]
-webapp = ["static/*"]
+webapp = ["static/*", "static/icons/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

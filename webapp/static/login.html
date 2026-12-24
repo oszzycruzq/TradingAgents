@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TradingAgents: enter PIN</title>
+<meta name="theme-color" content="#0B0E11">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Trading">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: #0B0E11; color: #E6E9ED; font-family: system-ui, sans-serif; }
+  form { width: min(320px, 100%); display: flex; flex-direction: column; gap: 14px; text-align: center; }
+  img { width: 72px; height: 72px; border-radius: 16px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0; }
+  input { height: 56px; background: #161B21; border: 1px solid #2B333D; border-radius: 8px; color: inherit; font-size: 26px; letter-spacing: 0.3em; text-align: center; }
+  input:focus { outline: 2px solid #F5C451; outline-offset: 1px; }
+  button { height: 52px; border: 0; border-radius: 8px; background: #F5C451; color: #0B0E11; font-size: 16px; font-weight: 600; cursor: pointer; }
+  button:focus-visible { outline: 2px solid #E6E9ED; outline-offset: 2px; }
+  button:disabled { opacity: 0.55; }
+  p { margin: 0; min-height: 22px; color: #FF9C9C; line-height: 1.4; }
+</style>
+</head>
+<body>
+<form id="form">
+  <img src="/static/icons/icon-192.png" alt="">
+  <h1><label for="pin">Enter your PIN</label></h1>
+  <input id="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="12" autocomplete="current-password" required autofocus>
+  <button id="go" type="submit">Unlock</button>
+  <p id="error" role="alert"></p>
+</form>
+<script>
+  const $ = (id) => document.getElementById(id);
+  $('form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('go').disabled = true;
+    $('error').textContent = '';
+    try {
+      const res = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin: $('pin').value }) });
+      if (res.ok) { location.replace('/'); return; }
+      $('error').textContent = (await res.json()).detail || 'Something went wrong';
+    } catch { $('error').textContent = "Can't reach your computer. Is it on, and is the app running?"; }
+    $('go').disabled = false;
+    $('pin').value = '';
+    $('pin').focus();
+  });
+</script>
+</body>
+</html>
