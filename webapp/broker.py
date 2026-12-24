@@ -1,6 +1,7 @@
 """Minimal Alpaca REST client. Paper trading only: the live endpoint is never used."""
 
 import os
+from datetime import datetime
 
 import requests
 
@@ -94,6 +95,13 @@ def close_position(symbol: str):
 
 def close_all_positions():
     return _api("DELETE", "/positions", params={"cancel_orders": "true"})
+
+
+def latest_trades(symbols: list[str]) -> dict[str, tuple[float, datetime]]:
+    """Last trade price and time per symbol from the free IEX feed, in one request."""
+    body = _request("GET", f"{DATA_URL}/v2/stocks/trades/latest", params={"symbols": ",".join(symbols), "feed": "iex"})
+    return {s: (float(t["p"]), datetime.fromisoformat(t["t"]))
+            for s, t in ((body or {}).get("trades") or {}).items() if t and t.get("p") and t.get("t")}
 
 
 def latest_price(symbol: str) -> float | None:

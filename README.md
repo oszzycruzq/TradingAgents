@@ -275,7 +275,11 @@ python -m webapp.tradingview          # http://127.0.0.1:8001/tradingview
 {"secret": "<your secret>", "ticker": "{{ticker}}", "action": "{{strategy.order.action}}", "time": "{{timenow}}", "id": "{{strategy.order.id}}-{{timenow}}"}
 ```
 
-For an alert that isn't from a strategy, write `"buy"` or `"sell"` as the action. A sell closes the long position; short selling stays off. Each alert trades at most once, only while the market is open, and is ignored once older than `TA_TV_MAX_AGE_SEC` (default 120). Every alert is logged to `eval_results/paper_trading/tradingview_alerts.jsonl`, and the web UI lists the latest at `/api/tradingview`.
+For an alert that isn't from a strategy, write `"buy"` or `"sell"` as the action. A sell closes the long position; short selling stays off. Each alert trades at most once, only while the market is open, and is ignored once older than `TA_TV_MAX_AGE_SEC` (default 120). Shares bought by an alert are sold `TA_CLOSE_ALERTS_MIN_BEFORE` minutes before the close (default 10, 0 to hold them), as long as the listener is running; if it wasn't, they are sold when it next runs with the market open. Every alert is logged to `eval_results/paper_trading/tradingview_alerts.jsonl`, and the web UI lists the latest at `/api/tradingview`.
+
+### Price watches (no TradingView plan needed)
+
+The Price Watches panel in the web UI does the same job without webhooks: "buy PFE when it crosses 26.45". The listener (`python -m webapp.tradingview`) checks prices on Alpaca's free IEX feed every 5 seconds while the market is open, and a watch that goes off is treated like an alert: same limits and risk checks, sold before the close, and only logged unless `TA_TV_AUTOTRADE=true`. Each watch goes off once. IEX is one exchange, so prices can differ slightly from TradingView's, and a very brief touch can be missed.
 
 ### Teaching mode
 

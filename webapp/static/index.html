@@ -94,6 +94,24 @@
       </div>
     </section>
 
+    <section class="panel paper" aria-labelledby="watch-title">
+      <div class="paper-head">
+        <div id="watch-title" class="eyebrow">PRICE WATCHES</div>
+        <span id="watch-state" class="chip"></span>
+      </div>
+      <form id="watch-form" class="watch-form">
+        <label class="field"><span>ACTION</span><select id="watch-action"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>
+        <label class="field"><span>TICKER</span><input id="watch-ticker" maxlength="10" placeholder="PFE" autocomplete="off" required></label>
+        <label class="field"><span>WHEN</span><select id="watch-direction"><option value="cross">it crosses</option><option value="above">it rises to</option><option value="below">it falls to</option></select></label>
+        <label class="field"><span>$</span><input id="watch-price" type="number" min="0.01" step="0.01" placeholder="26.45" required></label>
+        <button type="submit" class="ghost">ADD WATCH</button>
+      </form>
+      <p id="watch-note" class="trade-note"></p>
+      <div class="paper-table watch-table">
+        <table><thead><tr><th>Stock</th><th class="l">Watch</th><th class="l">Status</th><th></th></tr></thead><tbody id="watch-list"></tbody></table>
+      </div>
+    </section>
+
     <section class="panel reports">
       <div class="tabs" role="tablist" id="tabs">
         <button role="tab" data-tab="market" class="active">MARKET</button>

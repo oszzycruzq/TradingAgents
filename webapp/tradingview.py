@@ -9,6 +9,8 @@ Settings in .env:
   TA_TV_WEBHOOK_SECRET  Required. Every alert must carry it as "secret"; without it alerts are off.
   TA_TV_AUTOTRADE       "true" places paper orders. Anything else checks and logs alerts only.
   TA_TV_MAX_AGE_SEC     Alerts whose "time" is older than this are ignored (default 120).
+  TA_CLOSE_ALERTS_MIN_BEFORE  Shares bought by an alert are sold this many minutes before the market
+                        closes (default 10, 0 turns it off). The listener must be running to do it.
 
 Alert message to paste into TradingView (it fills in the {{...}} placeholders):
   {"secret": "<your secret>", "ticker": "{{ticker}}", "action": "{{strategy.order.action}}",
@@ -35,9 +37,7 @@ ALERT_LOG = trading.STATE_DIR / "tradingview_alerts.jsonl"
 SYMBOL_RE = re.compile(r"^[A-Z0-9.\-]{1,10}$")
 ACTIONS = {"buy": "BUY", "long": "BUY", "sell": "SELL", "exit": "SELL", "close": "SELL", "flat": "SELL"}
 MAX_BODY = 4096
-
-# One alert at a time, so two copies of an alert can't both pass the "not already traded" check.
-_lock = threading.Lock()
+CLOSE_CHECK_SEC = 20
 
 
 def secret() -> str:
@@ -56,7 +56,8 @@ def max_age() -> float:
 
 
 def status() -> dict:
-    return {"enabled": bool(secret()), "autotrade": autotrade(), "max_age_sec": max_age()}
+    return {"enabled": bool(secret()), "autotrade": autotrade(), "max_age_sec": max_age(),
+            "close_min_before": trading.limits()["CLOSE_ALERTS_MIN_BEFORE"]}
 
 
 def _log(entry: dict):
@@ -88,6 +89,25 @@ def _parse_time(raw) -> datetime | None:
     except ValueError:
         return None
     return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt
+
+
+def act(ticker: str, decision: str, alert_id: str) -> tuple[str, dict]:
+    """Run the risk checks and, when TA_TV_AUTOTRADE is on and they all pass, place the order."""
+    today = date.today().isoformat()
+    # One at a time, so two copies of an alert can't both pass the "not already traded" check.
+    with trading.ORDER_LOCK:
+        try:
+            plan = trading.plan(ticker, today, decision, alert_id=alert_id)
+            if not autotrade():
+                return "logged_only", {"allowed": plan["allowed"], "reason": plan.get("reason"),
+                                       "qty": plan["qty"], "price": plan["price"],
+                                       "note": "TA_TV_AUTOTRADE is off, so no order was placed"}
+            if not plan["allowed"]:
+                return "blocked", {"reason": plan.get("reason")}
+            order = trading.execute(ticker, today, decision, alert_id=alert_id)["order"]
+        except broker.BrokerError as exc:
+            return "error", {"reason": str(exc)}
+    return "submitted", {"order_id": order.get("id"), "side": order.get("side"), "qty": order.get("qty")}
 
 
 def handle(raw: bytes) -> tuple[int, dict]:
@@ -135,27 +155,36 @@ def handle(raw: bytes) -> tuple[int, dict]:
     alert_id = str(payload.get("id") or "").strip()[:80] or hashlib.sha256(
         f"{ticker}|{decision}|{sent_at or datetime.now(UTC).strftime('%Y-%m-%dT%H:%M')}".encode()).hexdigest()[:16]
     entry["alert_id"] = alert_id
-    today = date.today().isoformat()
+    event, extra = act(ticker, decision, alert_id)
+    return done(200, event, **extra)
 
-    with _lock:
-        try:
-            plan = trading.plan(ticker, today, decision, alert_id=alert_id)
-            if not autotrade():
-                return done(200, "logged_only", allowed=plan["allowed"], reason=plan.get("reason"),
-                            qty=plan["qty"], price=plan["price"],
-                            note="TA_TV_AUTOTRADE is off, so no order was placed")
-            if not plan["allowed"]:
-                return done(200, "blocked", reason=plan.get("reason"))
-            placed = trading.execute(ticker, today, decision, alert_id=alert_id)
-        except broker.BrokerError as exc:
-            return done(200, "error", reason=str(exc))
-    order = placed["order"]
-    return done(200, "submitted", order_id=order.get("id"), side=order.get("side"), qty=order.get("qty"))
+
+def close_tick(last_error: str | None = None) -> str | None:
+    """Sell alert positions if the close is near. Returns the error, logged once while it repeats."""
+    try:
+        with trading.ORDER_LOCK:
+            sold = trading.close_alert_positions()
+    except Exception as exc:  # whatever went wrong, keep trying until the close
+        error = str(exc) or type(exc).__name__
+        if error != last_error:
+            _log({"event": "day_close_error", "reason": error})
+            print(f"  could not sell before the close, retrying: {error}", flush=True)
+        return error
+    for row in sold:
+        _log({"event": "day_close", **row})
+        print(f"  sold {row['qty']:g} {row['ticker']} ({row['reason']})", flush=True)
+    return None
+
+
+def _close_loop(stop: threading.Event):
+    error = None
+    while not stop.wait(CLOSE_CHECK_SEC):
+        error = close_tick(error)
 
 
 # ---------- the listener: the only thing a tunnel should reach ----------
 
-def create_app():
+def create_app(price_watch: bool = False):
     from fastapi import FastAPI, Request
     from fastapi.concurrency import run_in_threadpool
     from fastapi.responses import JSONResponse
@@ -170,7 +199,7 @@ def create_app():
 
     @app.get("/health")
     def health():
-        return {"ok": True, **status()}
+        return {"ok": True, "price_watch": price_watch, **status()}
 
     return app
 
@@ -193,7 +222,18 @@ def main():
     print("  alerts:", "ON" if s["enabled"] else "OFF (set TA_TV_WEBHOOK_SECRET in .env)")
     print("  orders:", "placed on the Alpaca paper account" if s["autotrade"]
           else "not placed, alerts are only checked and logged (TA_TV_AUTOTRADE=true to place)")
-    uvicorn.run(create_app(), host="127.0.0.1", port=args.port, log_level="warning")
+    print("  same-day selling:", f"{s['close_min_before']:g} min before the close, while this is running"
+          if s["close_min_before"] > 0 else "OFF, alert positions are held overnight")
+    stop = threading.Event()
+    threading.Thread(target=_close_loop, args=(stop,), daemon=True).start()
+    from . import watcher
+    print("  price watches:", ", ".join(f"{w['action']} {w['ticker']} at {w['price']:g}" for w in watcher.active())
+          or "none yet, add them in the web UI")
+    threading.Thread(target=watcher.loop, args=(stop,), daemon=True).start()
+    try:
+        uvicorn.run(create_app(price_watch=True), host="127.0.0.1", port=args.port, log_level="warning")
+    finally:
+        stop.set()
 
 
 if __name__ == "__main__":

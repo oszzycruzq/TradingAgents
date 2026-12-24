@@ -6,6 +6,7 @@ import re
 from datetime import date
 from pathlib import Path
 
+import requests
 from fastapi import FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
@@ -14,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from tradingagents.default_config import DEFAULT_CONFIG
 
-from . import broker, market, scorecard, trading, tradingview
+from . import broker, market, scorecard, trading, tradingview, watcher
 from .runs import ANALYSTS, PRESETS, RunManager, _error_message, available_presets, list_history, load_history
 
 STATIC = Path(__file__).parent / "static"
@@ -306,3 +307,41 @@ def paper_resume():
 def tradingview_alerts():
     """Status and recent alerts. Alerts arrive at the separate listener: python -m webapp.tradingview"""
     return {**tradingview.status(), "alerts": tradingview.recent()}
+
+
+class WatchRequest(BaseModel):
+    ticker: str = Field(max_length=20)
+    action: str = Field(max_length=10)
+    price: float
+    direction: str = Field("cross", max_length=10)
+
+
+def _listener() -> dict:
+    """What the running listener says about itself: it does the watching, with its own settings."""
+    try:
+        res = requests.get("http://127.0.0.1:8001/health", timeout=2)
+        return res.json() if res.ok else {}
+    except (requests.RequestException, ValueError):
+        return {}
+
+
+@app.get("/api/watches")
+def watches_list():
+    live = _listener()
+    return {"running": bool(live.get("price_watch")), "autotrade": bool(live.get("autotrade")),
+            "watches": watcher.watches()[:20]}
+
+
+@app.post("/api/watches")
+def watches_add(req: WatchRequest):
+    try:
+        return _broker_call(watcher.add, req.ticker, req.action, req.price, req.direction)
+    except watcher.WatchError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.delete("/api/watches/{watch_id}")
+def watches_remove(watch_id: str):
+    if not watcher.remove(watch_id):
+        raise HTTPException(404, "That watch is already gone")
+    return {"removed": watch_id}

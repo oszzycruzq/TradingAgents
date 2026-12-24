@@ -171,6 +171,16 @@ button, input, select { font: inherit; color: inherit; }
 .paper-table th:first-child, .paper-table td:first-child, .paper-table .l { text-align: left; }
 .paper-table .empty { color: var(--muted); text-align: left; }
 
+/* Price watches */
+.watch-form { display: flex; flex-wrap: wrap; gap: 8px; }
+.watch-form input { width: 76px; }
+#watch-ticker { text-transform: uppercase; }
+.watch-form button { height: 38px; padding: 0 14px; border-radius: 4px; font-family: var(--mono); font-size: 12px; font-weight: 600; cursor: pointer; }
+.watch-table { flex: none; }
+#watch-list .why { white-space: normal; }
+#watch-list button { background: transparent; border: 0; color: var(--muted); font-family: var(--mono); font-size: 11px; cursor: pointer; }
+#watch-list button:hover { color: var(--text-2); }
+
 /* ---------- View toggle ---------- */
 .view-toggle { display: flex; border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden; }
 .view-toggle button { background: transparent; border: 0; color: var(--muted); padding: 0 12px; height: 34px; font-family: var(--mono); font-size: 12px; cursor: pointer; }

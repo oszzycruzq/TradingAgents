@@ -461,6 +461,52 @@
     if (state.plan) loadPlan(state.plan.ticker, state.plan.trade_date);
   }
 
+  // ---------- price watches ----------
+  const WATCH_WHEN = { cross: 'crosses', above: 'rises to', below: 'falls to' };
+  const WATCH_RESULT = {
+    submitted: 'Paper order sent', logged_only: 'Went off, no order (ordering is off)', blocked: 'Went off, blocked',
+    error: 'Went off, order failed', sending: 'Went off, sending…',
+  };
+
+  async function loadWatches() {
+    let d;
+    try { d = await getJSON('/api/watches'); } catch (err) { $('watch-note').textContent = err.message; return; }
+    const chip = $('watch-state');
+    chip.textContent = d.running ? 'WATCHER RUNNING' : 'WATCHER NOT RUNNING';
+    chip.className = `chip ${d.running ? 'open' : 'halted'}`;
+    $('watch-note').textContent = !d.running
+      ? 'Nothing is being watched. Start it with: python -m webapp.tradingview'
+      : d.autotrade ? 'Ordering is ON: a watch that goes off places a paper order if every risk check passes.'
+        : 'Ordering is OFF: a watch that goes off is only logged.';
+    $('watch-list').innerHTML = d.watches.length
+      ? d.watches.map((w) => {
+          const status = w.status === 'active'
+            ? (d.running ? 'Waiting' : 'Not being watched')
+            : `${WATCH_RESULT[w.result] || w.result} at ${Number(w.fired_price).toFixed(2)}, ${new Date(w.fired).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}${w.reason ? `. ${w.reason}` : ''}`;
+          return `<tr><td>${escapeHtml(w.ticker)}</td><td class="l"><span class="${w.action === 'buy' ? 'up' : 'down'}">${escapeHtml(w.action.toUpperCase())}</span> when it ${WATCH_WHEN[w.direction]} ${usd(w.price)}</td>
+            <td class="l why">${escapeHtml(status)}</td><td><button type="button" data-watch="${escapeHtml(w.id)}" aria-label="Remove the ${escapeHtml(w.ticker)} watch">REMOVE</button></td></tr>`;
+        }).join('')
+      : '<tr><td colspan="4" class="empty">No price watches yet.</td></tr>';
+  }
+
+  async function addWatch(ev) {
+    ev.preventDefault();
+    const body = { ticker: $('watch-ticker').value, action: $('watch-action').value, direction: $('watch-direction').value, price: Number($('watch-price').value) };
+    try {
+      await getJSON('/api/watches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      $('watch-ticker').value = ''; $('watch-price').value = '';
+      showBanner('');
+    } catch (err) { showBanner(err.message); }
+    loadWatches();
+  }
+
+  async function removeWatch(ev) {
+    const btn = ev.target.closest('[data-watch]');
+    if (!btn) return;
+    try { await getJSON(`/api/watches/${encodeURIComponent(btn.dataset.watch)}`, { method: 'DELETE' }); } catch (err) { showBanner(err.message); }
+    loadWatches();
+  }
+
   // ---------- agent room ----------
   const SPEAKER = {
     bull: { name: 'Bull researcher', tone: 'bull', color: '#1D4ED8', side: 'left', icon: '<polyline points="4 15 12 7 20 15"></polyline>' },
@@ -1099,8 +1145,11 @@
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('tutor').hidden) setTutorOpen(false); });
     loadHistory();
     loadMarket($('ticker').value.trim().toUpperCase(), $('date').value, false);
+    $('watch-form').addEventListener('submit', addWatch);
+    $('watch-list').addEventListener('click', removeWatch);
     loadPaper();
-    setInterval(() => { if (!document.hidden) loadPaper(); }, 20000);
+    loadWatches();
+    setInterval(() => { if (!document.hidden) { loadPaper(); loadWatches(); } }, 20000);
   }
 
   init();

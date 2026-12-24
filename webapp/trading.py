@@ -7,6 +7,7 @@ user places it with a click. Limits come from .env (see LIMIT_DEFAULTS).
 import json
 import math
 import os
+import threading
 import time
 import uuid
 from datetime import date, datetime, timedelta
@@ -18,6 +19,10 @@ STATE_DIR = Path("eval_results") / "paper_trading"
 ORDER_LOG = STATE_DIR / "orders.jsonl"
 HALT_FILE = STATE_DIR / "HALT"
 
+# Held around "check, then order" in the listener, whose alerts, price watches and end-of-day selling
+# run on different threads. It lives here because `python -m webapp.tradingview` loads that module twice.
+ORDER_LOCK = threading.Lock()
+
 LIMIT_DEFAULTS = {
     "MAX_POSITION_USD": 5000,      # most money in any one stock
     "MAX_EXPOSURE_USD": 20000,     # most money in all positions together
@@ -26,6 +31,7 @@ LIMIT_DEFAULTS = {
     "STOP_LOSS_PCT": 5,            # every buy gets a protective stop this far below
     "TAKE_PROFIT_PCT": 10,
     "MAX_DECISION_AGE_DAYS": 4,    # ignore decisions made for older trading dates
+    "CLOSE_ALERTS_MIN_BEFORE": 10,  # sell alert positions this many minutes before the close (0 = hold them)
 }
 
 
@@ -75,6 +81,15 @@ def _already_traded(ticker: str, trade_date: str) -> bool:
 
 def _alert_handled(alert_id: str) -> bool:
     return any(e.get("event") == "submitted" and e.get("alert_id") == alert_id for e in _log_entries())
+
+
+def _minutes_to_close(clock: dict) -> float | None:
+    """Minutes until the market closes by Alpaca's own clock, so short days are handled."""
+    try:
+        left = datetime.fromisoformat(clock["next_close"]) - datetime.fromisoformat(clock["timestamp"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return left.total_seconds() / 60
 
 
 def _f(value) -> float:
@@ -135,8 +150,15 @@ def plan(ticker: str, trade_date: str, decision: str | None, rating: str | None 
         done = _alert_handled(alert_id)
         check("Alert not already traded", not done,
               f"Alert {alert_id} already placed an order" if done else f"Alert {alert_id} is new")
-        is_open = bool(broker.clock().get("is_open"))
+        clock = broker.clock()
+        is_open = bool(clock.get("is_open"))
         check("Market open", is_open, "Open" if is_open else "Closed: alert orders only go in during market hours")
+        window = lim["CLOSE_ALERTS_MIN_BEFORE"]
+        if decision == "BUY" and is_open and window > 0:
+            left = _minutes_to_close(clock)
+            check("Time left today", left is not None and left > window,
+                  "Can't read the closing time" if left is None
+                  else f"{left:.0f} min to the close (alert positions are sold {window:.0f} min before)")
 
     acct = broker.account()
     check("Account can trade", not (acct.get("trading_blocked") or acct.get("account_blocked")),
@@ -222,6 +244,68 @@ def execute(ticker: str, trade_date: str, decision: str, rating: str | None = No
           "take_profit": p["take_profit"], "order_id": placed.get("id"), "client_order_id": order["client_order_id"],
           **tag})
     return {"order": _order_view(placed), "plan": p}
+
+
+def _alert_buys() -> dict[str, dict]:
+    """Per ticker, the alert buy whose shares may still be held: nothing has sold or cleared it since."""
+    latest = {}
+    for e in _log_entries():
+        if e.get("event") in ("submitted", "alert_position_gone") and e.get("ticker"):
+            latest[e["ticker"]] = e
+    return {t: e for t, e in latest.items()
+            if e["event"] == "submitted" and e.get("side") == "buy" and e.get("alert_id")}
+
+
+def close_alert_positions() -> list[dict]:
+    """Sell what TradingView alerts bought once the close is near. Safe to call over and over.
+
+    Positions from saved runs are left alone. One that outlived its day, because the listener
+    wasn't running at the close, is sold as soon as the market is open again. This only ever
+    reduces risk, so it works with autotrade off and doesn't count towards the daily order limit.
+    """
+    window = limits()["CLOSE_ALERTS_MIN_BEFORE"]
+    buys = _alert_buys()
+    if window <= 0 or not buys:
+        return []
+    clock = broker.clock()
+    if not clock.get("is_open"):
+        return []
+    left = _minutes_to_close(clock)
+    if left is None:
+        raise broker.BrokerError("Can't read the closing time from Alpaca")
+
+    today = date.today().isoformat()
+    # Positions before orders: a buy that fills in between still shows its stop and take-profit.
+    held = {p.get("symbol"): _f(p.get("qty")) for p in broker.positions()}
+    open_orders = broker.orders(status="open", limit=500)
+    sold, errors = [], []
+    for ticker, buy in buys.items():
+        mine = [o for o in open_orders if o.get("symbol") == ticker]
+        if held.get(ticker, 0) <= 0:
+            if not mine:  # stopped out, took profit, or never filled
+                _log({"event": "alert_position_gone", "ticker": ticker, "alert_id": buy["alert_id"]})
+            continue
+        overdue = str(buy.get("trade_date")) < today
+        if left > window and not overdue:
+            continue
+        if any(o.get("side") == "sell" and o.get("type") == "market" for o in mine):
+            continue  # already being sold
+        try:
+            for o in mine:  # the stop and take-profit hold the shares until they're cancelled
+                broker.cancel_order(o["id"])
+            if mine:
+                time.sleep(0.5)
+            order = broker.close_position(ticker) or {}
+        except broker.BrokerError as exc:
+            errors.append(f"{ticker}: {exc}")  # tried again on the next call
+            continue
+        row = {"ticker": ticker, "qty": held[ticker], "order_id": order.get("id"), "alert_id": buy["alert_id"],
+               "reason": "held past its day" if overdue else f"{left:.0f} min before the close"}
+        _log({"event": "day_close", **row})
+        sold.append(row)
+    if errors:
+        raise broker.BrokerError("Couldn't sell before the close: " + "; ".join(errors))
+    return sold
 
 
 def kill_switch() -> dict:
