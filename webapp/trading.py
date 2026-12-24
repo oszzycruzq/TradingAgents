@@ -223,7 +223,9 @@ def execute(ticker: str, trade_date: str, decision: str, rating: str | None = No
         "qty": str(p["qty"]),
         "side": p["action"],
         "type": "market",
-        "time_in_force": "day",
+        # The stop and take-profit copy this from the buy. As day orders they would expire at the
+        # close and leave shares held overnight with no stop.
+        "time_in_force": "gtc" if p["action"] == "buy" else "day",
         "client_order_id": f"{'tv' if alert_id else 'ta'}-{ticker}-{trade_date}-{uuid.uuid4().hex[:8]}",
     }
     if p["action"] == "buy":

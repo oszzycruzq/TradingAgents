@@ -128,6 +128,7 @@ class AlertTest(unittest.TestCase):
         self.assertEqual((code, body["result"]), (200, "submitted"))
         order = self.broker.submitted[0]
         self.assertEqual((order["symbol"], order["side"], order["order_class"]), ("NVDA", "buy", "bracket"))
+        self.assertEqual(order["time_in_force"], "gtc")  # the stop must outlive the day
         self.assertEqual(order["qty"], "39")  # $5,000 limit per stock / $127.50
         self.assertTrue(order["client_order_id"].startswith("tv-NVDA-"))
         self.assertEqual(json.loads(tradingview.ALERT_LOG.read_text().splitlines()[-1])["event"], "submitted")
@@ -146,7 +147,7 @@ class AlertTest(unittest.TestCase):
         code, body = self.send(action="sell", id="exit-1")
         self.assertEqual(body["result"], "submitted")
         sell = self.broker.submitted[1]
-        self.assertEqual((sell["side"], float(sell["qty"])), ("sell", 39))
+        self.assertEqual((sell["side"], float(sell["qty"]), sell["time_in_force"]), ("sell", 39, "day"))
 
     def test_alert_orders_do_not_block_a_saved_run_order(self):
         self.send(id="entry-1")

@@ -257,7 +257,11 @@ python -m webapp --port 9000 --no-browser
 
 Put API keys in `.env` (`ANTHROPIC_API_KEY`, and optionally `OPENAI_API_KEY`, `GOOGLE_API_KEY`). Model presets without a key are disabled in the UI.
 
-The decision shown is the Portfolio Manager's 5-tier rating read as a direction (Buy/Overweight → BUY, Hold → HOLD, Underweight/Sell → SELL). Alpaca paper trading (`ALPACA_API_KEY`, `ALPACA_SECRET_KEY`, `ALPACA_PAPER=true`) only ever places paper orders, keeps its hard risk limits, and acts only on a clear Buy or Sell rating, never on a lean.
+The decision shown is the Portfolio Manager's 5-tier rating read as a direction (Buy/Overweight → BUY, Hold → HOLD, Underweight/Sell → SELL). Alpaca paper trading (`ALPACA_API_KEY`, `ALPACA_SECRET_KEY`, `ALPACA_PAPER=true`) only ever places paper orders, keeps its hard risk limits, and acts only on a clear Buy or Sell rating, never on a lean. Every buy carries a stop-loss and a take-profit that stay active, overnight included, until one triggers or they are cancelled.
+
+### Account risk
+
+The Account Risk panel sits under the paper account. It shows how far the account is below its peak, how much today's holdings would have moved on a normal and on a bad day over the past year, how closely the holdings move together, and what would be lost if every open stop-loss were hit. Shares without an open stop are flagged. It only reads the account.
 
 ### Pattern library and scanner
 

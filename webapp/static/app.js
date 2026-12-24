@@ -415,6 +415,63 @@
       : `<tr><td colspan="6" class="empty">No orders in the last 7 days.</td></tr>`;
   }
 
+  // ---------- account risk ----------
+  async function loadRisk() {
+    let r;
+    try { r = await getJSON('/api/paper/risk'); } catch (err) {
+      $('risk').hidden = false;
+      $('risk-body').innerHTML = `<p class="trade-note">Couldn't work out the account's risk: ${escapeHtml(err.message)}</p>`;
+      return;
+    }
+    $('risk').hidden = !r.configured;
+    if (r.configured) $('risk-body').innerHTML = riskView(r);
+  }
+
+  function riskView(r) {
+    const d = r.drawdown, m = r.moves, s = r.stops;
+    const stat = (label, value, sub, cls = '') => `<div class="stat"><span>${label}</span><b class="${cls}">${escapeHtml(value)}</b><small>${escapeHtml(sub)}</small></div>`;
+    const held = r.positions > 0;
+    const covered = s.rows.some((x) => x.loss !== null);
+    const noMoves = held ? 'Not enough price history' : 'Nothing held';
+    const tiles = [
+      d ? stat('BELOW PEAK NOW', `${d.now_pct.toFixed(2)}%`, `${usd(d.now_usd)} from ${usd(d.peak)}`, d.now_pct < 0 ? 'down' : '') : stat('BELOW PEAK NOW', '—', 'No account history'),
+      d ? stat('WORST DROP', `${d.worst.pct.toFixed(2)}%`, d.worst.from ? `${d.worst.from} to ${d.worst.to}` : `None since ${d.since}`, d.worst.pct < 0 ? 'down' : '') : stat('WORST DROP', '—', 'No account history'),
+      m ? stat('NORMAL DAY', `± ${usd(m.normal_day_usd)}`, `${m.yearly_pct}% volatility a year`) : stat('NORMAL DAY', '—', noMoves),
+      m ? stat('BAD DAY, 1 IN 20', `-${usd(m.bad_day_usd)}`, `or worse; worst was -${usd(m.worst_day_usd)}`, 'down') : stat('BAD DAY, 1 IN 20', '—', noMoves),
+      stat('IF EVERY STOP HITS', covered ? `-${usd(s.total)}` : '—', !held ? 'Nothing held' : covered ? `${r.equity ? ((s.total / r.equity) * 100).toFixed(2) : '0.00'}% of the account` : 'No stops are open', covered ? 'down' : ''),
+    ].join('');
+    if (!held) return `<div class="paper-stats">${tiles}</div><p class="trade-note">Nothing is held, so nothing is at risk right now. The rest fills in once you own shares.</p>`;
+
+    const warn = [];
+    if (s.unprotected_value > 0) warn.push(`${usd(s.unprotected_value)} of shares have no stop-loss, so the loss on them has no limit in place.`);
+    if (s.rows.some((x) => x.expires_today)) warn.push('Stops marked "ends at close" are day orders. After the close those shares have no stop-loss.');
+    if (s.total > r.daily_loss_limit) warn.push(`If every stop hit today you would lose more than your ${usd(r.daily_loss_limit)} daily limit. That limit only blocks new buys.`);
+    const rows = s.rows.map((x) => {
+      const h = m && m.holdings.find((y) => y.symbol === x.symbol);
+      const stop = x.stops.length ? x.stops.map((v) => v.toFixed(2)).join(', ') + (x.expires_today ? ' <small>ends at close</small>' : '') : '<span class="down">NONE</span>';
+      const part = x.stops.length && x.unprotected_qty > 0 ? ` <small>${x.unprotected_qty} without</small>` : '';
+      return `<tr><td>${escapeHtml(x.symbol)}</td><td>${stop}${part}</td><td>${x.loss === null ? '—' : `-${usd(x.loss)}`}</td><td>${h ? `${h.yearly_pct}%` : '—'}</td><td>${h ? `${h.weight_pct}%` : '—'}</td><td>${h && h.risk_pct !== null ? `${h.risk_pct}%` : '—'}</td></tr>`;
+    }).join('');
+
+    let together = `<p class="trade-note">${m ? 'Needs at least two holdings to compare.' : noMoves + '.'}</p>`;
+    if (m && m.closest_pair) {
+      const avg = m.average_correlation;
+      const verdict = avg >= 0.6 ? 'Your holdings mostly move together, so they can all fall at once.' : avg >= 0.3 ? 'Your holdings partly move together.' : 'Your holdings move fairly independently.';
+      const cell = (v, same) => `<td class="${same ? 'same' : ''}" style="${same || v === null ? '' : `background: rgba(${v >= 0 ? '255, 138, 61' : '76, 154, 255'}, ${(Math.abs(v) * 0.45).toFixed(2)})`}">${v === null ? '—' : v.toFixed(2)}</td>`;
+      together = `<p class="trade-note">${verdict} Average ${avg.toFixed(2)}; closest are ${escapeHtml(m.closest_pair.a)} and ${escapeHtml(m.closest_pair.b)} at ${m.closest_pair.value.toFixed(2)}.</p>
+        <table class="risk-corr"><thead><tr><th></th>${m.symbols.map((x) => `<th>${escapeHtml(x)}</th>`).join('')}</tr></thead><tbody>${m.correlation.map((row, i) => `<tr><th scope="row">${escapeHtml(m.symbols[i])}</th>${row.map((v, j) => cell(v, i === j)).join('')}</tr>`).join('')}</tbody></table>
+        <p class="risk-foot">1 means they rise and fall together, 0 means no link, -1 means opposite.</p>`;
+    }
+    return `<div class="paper-stats">${tiles}</div>
+      ${warn.length ? `<ul class="risk-warn">${warn.map((w) => `<li>${escapeHtml(w)}</li>`).join('')}</ul>` : ''}
+      <div class="paper-cols">
+        <div class="paper-table"><div class="eyebrow">RISK BY HOLDING</div>
+          <table><thead><tr><th>Symbol</th><th>Stop</th><th>Loss if hit</th><th>Volatility</th><th>Of money</th><th>Of risk</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <div class="paper-table"><div class="eyebrow">HOW HOLDINGS MOVE TOGETHER</div>${together}</div>
+      </div>
+      <p class="risk-foot">${m ? `Normal and bad days show what today's holdings would have done over the last ${m.days} trading days. The future can be worse. ` : ''}${r.left_out.length ? `Left out of those figures for lack of price history: ${escapeHtml(r.left_out.join(', '))}. ` : ''}Stop losses are measured from the current price. A stop can fill lower if the price jumps past it, for example overnight.</p>`;
+  }
+
   async function loadPlan(ticker, date) {
     const box = $('paper-trade');
     box.innerHTML = `<div class="loading">Checking the paper order for ${escapeHtml(ticker)}…</div>`;
@@ -439,7 +496,7 @@
     const p = state.plan;
     if (!p || !p.allowed) return;
     const msg = p.action === 'buy'
-      ? `Place a PAPER order to buy ${p.qty} ${p.ticker} at market (≈ ${usd(p.est_value)}), with a stop at ${p.stop_price.toFixed(2)} and a target at ${p.take_profit.toFixed(2)}?`
+      ? `Place a PAPER order to buy ${p.qty} ${p.ticker} at market (≈ ${usd(p.est_value)}), with a stop at ${p.stop_price.toFixed(2)} and a target at ${p.take_profit.toFixed(2)}? Both stay active until they trigger or are cancelled.`
       : `Place a PAPER order to sell all ${p.qty} ${p.ticker} at market (≈ ${usd(p.est_value)})?`;
     if (!confirm(msg)) return;
     $('paper-place').disabled = true;
@@ -449,6 +506,7 @@
       $('paper-trade').innerHTML = `<p class="trade-note">Paper order sent: ${escapeHtml(res.order.side.toUpperCase())} ${escapeHtml(res.order.qty)} ${escapeHtml(res.order.symbol)} · status ${escapeHtml(res.order.status)}.</p>`;
     } catch (err) { showBanner(err.message); loadPlan(p.ticker, p.trade_date); }
     loadPaper();
+    loadRisk();
   }
 
   async function toggleKill() {
@@ -458,6 +516,7 @@
       const res = await getJSON(halted ? '/api/paper/resume' : '/api/paper/kill', { method: 'POST' });
       showBanner(res.errors && res.errors.length ? `Kill switch: ${res.errors.join('; ')}` : '');
     } catch (err) { showBanner(err.message); }
+    loadRisk();
     await loadPaper();
     if (state.plan) loadPlan(state.plan.ticker, state.plan.trade_date);
   }
@@ -1404,7 +1463,7 @@
       if (localStorage.getItem('ta-strat-mode') === 'patterns') state.pat.mode = 'patterns';
     } catch {}
     setView(['room', 'strategies', 'scorecard'].includes(saved) ? saved : 'terminal');
-    $('paper-refresh').addEventListener('click', () => { loadPaper(); if (state.plan) loadPlan(state.plan.ticker, state.plan.trade_date); });
+    $('paper-refresh').addEventListener('click', () => { loadPaper(); loadRisk(); if (state.plan) loadPlan(state.plan.ticker, state.plan.trade_date); });
     $('paper-kill').addEventListener('click', toggleKill);
     $('paper-trade').addEventListener('click', (e) => { if (e.target.closest('#paper-place')) placeOrder(); });
     ['strat-builtin', 'strat-mine'].forEach((id) => $(id).addEventListener('click', (e) => {
@@ -1454,7 +1513,9 @@
     $('watch-form').addEventListener('submit', addWatch);
     $('watch-list').addEventListener('click', removeWatch);
     loadPaper();
+    loadRisk();
     loadWatches();
+    setInterval(() => { if (!document.hidden) loadRisk(); }, 60000);
     setInterval(() => { if (!document.hidden) { loadPaper(); loadWatches(); } }, 20000);
   }
 

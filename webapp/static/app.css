@@ -171,6 +171,16 @@ button, input, select { font: inherit; color: inherit; }
 .paper-table th:first-child, .paper-table td:first-child, .paper-table .l { text-align: left; }
 .paper-table .empty { color: var(--muted); text-align: left; }
 
+/* Account risk */
+.risk-body { display: flex; flex-direction: column; gap: 16px; }
+.risk-body .stat small { color: var(--muted); font-size: 12px; }
+.risk-warn { margin: 0; padding: 10px 14px 10px 30px; border-left: 3px solid var(--accent); background: var(--field); border-radius: 0 4px 4px 0; font-size: 13px; line-height: 1.6; color: var(--text-2); }
+.risk-body td small { color: var(--muted); }
+.risk-body .risk-corr { width: auto; }
+.risk-corr td, .risk-corr th { min-width: 58px; }
+.risk-corr td.same { color: var(--muted); }
+.risk-foot { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+
 /* Price watches */
 .watch-form { display: flex; flex-wrap: wrap; gap: 8px; }
 .watch-form input { width: 76px; }

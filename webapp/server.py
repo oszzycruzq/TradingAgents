@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from tradingagents.default_config import DEFAULT_CONFIG
 
-from . import broker, market, patterns, scorecard, trading, tradingview, watcher
+from . import broker, market, patterns, risk, scorecard, trading, tradingview, watcher
 from .runs import (
     ANALYSTS,
     PRESETS,
@@ -313,6 +313,13 @@ async def paper_summary():
     if not broker.configured():
         return {"configured": False}
     return {"configured": True, **await run_in_threadpool(_broker_call, trading.summary)}
+
+
+@app.get("/api/paper/risk")
+async def paper_risk():
+    if not broker.configured():
+        return {"configured": False}
+    return {"configured": True, **await run_in_threadpool(_broker_call, risk.report)}
 
 
 @app.post("/api/paper/plan")

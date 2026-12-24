@@ -53,6 +53,11 @@ def account() -> dict:
     return _api("GET", "/account")
 
 
+def portfolio_history() -> dict:
+    """Daily account value over the past year."""
+    return _api("GET", "/account/portfolio/history", params={"period": "1A", "timeframe": "1D"}) or {}
+
+
 def clock() -> dict:
     return _api("GET", "/clock")
 

@@ -152,7 +152,7 @@ class TrackRecordTest(unittest.TestCase):
 class ScanTest(unittest.TestCase):
     def test_scan_payload(self):
         df = random_walk(3)
-        with mock.patch.object(patterns, "_bars", return_value=df):
+        with mock.patch.object(patterns, "daily_bars", return_value=df):
             body = json.loads(json.dumps(patterns.scan("ABC", "2024-06-03"), allow_nan=False))
         self.assertEqual((body["ticker"], len(body["bars"])), ("ABC", patterns.CHART_BARS))
         self.assertEqual(set(body["record"]), set(patterns.LIBRARY))
@@ -163,7 +163,7 @@ class ScanTest(unittest.TestCase):
             self.assertLessEqual(hit["start"], hit["bar"])
 
     def test_too_little_history(self):
-        with mock.patch.object(patterns, "_bars", return_value=pd.DataFrame()):
+        with mock.patch.object(patterns, "daily_bars", return_value=pd.DataFrame()):
             self.assertIsNone(patterns.scan("ABC", "2024-06-03"))
 
     def test_unknown_ticker_is_not_an_outage(self):

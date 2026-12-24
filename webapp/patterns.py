@@ -369,7 +369,7 @@ def _finished_today(ticker: str, now: datetime) -> bool:
     return not around_the_clock and (now.hour, now.minute) >= (16, 15)
 
 
-def _bars(ticker: str, end_date: str) -> pd.DataFrame:
+def daily_bars(ticker: str, end_date: str) -> pd.DataFrame:
     now = datetime.now(ZoneInfo("America/New_York"))
     today = now.strftime("%Y-%m-%d")
     # An unfinished day would show patterns that vanish by the close, so leave it out.
@@ -397,7 +397,7 @@ def _bars(ticker: str, end_date: str) -> pd.DataFrame:
 
 def scan(ticker: str, end_date: str) -> dict | None:
     """Patterns that fired recently as of `end_date`, and the track record of each on this ticker."""
-    df = _bars(ticker, end_date)
+    df = daily_bars(ticker, end_date)
     if len(df) < MIN_BARS:
         return None
     events = detect(df)
