@@ -17,7 +17,7 @@ import time
 import uuid
 from datetime import UTC, datetime
 
-from . import broker, trading, tradingview
+from . import broker, push, trading, tradingview
 
 WATCH_LOG = trading.STATE_DIR / "price_watches.jsonl"
 DIRECTIONS = ("cross", "above", "below")
@@ -145,6 +145,7 @@ class Watcher:
                "alert_id": alert_id, "source": "price_watch", **extra}
         tradingview._log({"event": result, **row})
         _log({"event": "fired", "id": w["id"], "price": price, "result": result, "reason": extra.get("reason")})
+        push.watch_fired({"result": result, **row})
         return {"result": result, **row}
 
 

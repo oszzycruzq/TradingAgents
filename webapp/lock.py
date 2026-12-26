@@ -28,8 +28,8 @@ PIN_RE = re.compile(r"^[0-9]{6,12}$")
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 PROXY_HEADERS = {"forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip",
                  "cf-connecting-ip", "tailscale-user-login"}
-# What a signed-out phone needs to draw the PIN page and its icon. Nothing here is private.
-PUBLIC = {"/login", "/manifest.webmanifest"}
+# What a signed-out phone needs to draw the PIN page and its icon, and to show notifications. Nothing here is private.
+PUBLIC = {"/login", "/manifest.webmanifest", "/sw.js"}
 PUBLIC_PREFIX = "/static/icons/"
 
 

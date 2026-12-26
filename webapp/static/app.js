@@ -539,6 +539,8 @@
       ? 'Nothing is being watched. Start it with: python -m webapp.tradingview'
       : d.autotrade ? 'Ordering is ON: a watch that goes off places a paper order if every risk check passes.'
         : 'Ordering is OFF: a watch that goes off is only logged.';
+    push.oldListener = d.running && !d.notifies;
+    renderPush();
     $('watch-list').innerHTML = d.watches.length
       ? d.watches.map((w) => {
           const status = w.status === 'active'
@@ -567,6 +569,80 @@
     try { await getJSON(`/api/watches/${encodeURIComponent(btn.dataset.watch)}`, { method: 'DELETE' }); } catch (err) { showBanner(err.message); }
     loadWatches();
   }
+
+  // ---------- phone notifications ----------
+  const push = { key: null, reg: null, sub: null, busy: false, problem: '', said: '', oldListener: false };
+
+  function renderPush() {
+    const on = !!push.sub;
+    $('push-note').textContent = push.problem || (on && push.oldListener
+      ? 'Notifications are on for this device, but the listener is an older version. Restart it: python -m webapp.tradingview'
+      : push.said || (on ? 'Notifications are on for this device.' : 'Get a notification on this device when a watch goes off.'));
+    $('push-toggle').hidden = !!push.problem || !push.reg;
+    $('push-toggle').textContent = on ? 'TURN OFF' : 'TURN ON';
+    $('push-test').hidden = !!push.problem || !on;
+    $('push-toggle').disabled = $('push-test').disabled = push.busy;
+  }
+
+  const postJSON = (url, body) => getJSON(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+  const sameKey = (sub) => {
+    const a = sub.options.applicationServerKey && new Uint8Array(sub.options.applicationServerKey);
+    return !!a && a.length === push.key.length && a.every((v, i) => v === push.key[i]);
+  };
+
+  async function loadPush() {
+    if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) {
+      const apple = /iPhone|iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+      push.problem = !window.isSecureContext ? 'Notifications need the https:// address.'
+        : apple ? 'For notifications, open the app from its Home Screen icon. iPhones don\'t allow them in the browser.'
+          : 'This browser can\'t show notifications.';
+      renderPush();
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      push.problem = 'Notifications are blocked for this app. Allow them in your device\'s settings, then reopen the app.';
+      renderPush();
+      return;
+    }
+    try {
+      const { key } = await getJSON('/api/push');
+      push.key = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+      await navigator.serviceWorker.register('/sw.js');
+      push.reg = await navigator.serviceWorker.ready;
+      const sub = await push.reg.pushManager.getSubscription();
+      if (sub && !sameKey(sub)) await sub.unsubscribe();  // made for a key this app no longer has
+      else if (sub) { await postJSON('/api/push', sub.toJSON()); push.sub = sub; }
+    } catch (err) { push.said = `Notifications aren't ready: ${err.message}`; }
+    renderPush();
+  }
+
+  async function pushAction(work) {
+    if (push.busy) return;
+    push.busy = true; push.said = 'One moment…'; renderPush();
+    try { push.said = await work(); } catch (err) { push.said = `That didn't work: ${err.message}`; }
+    push.busy = false; renderPush();
+  }
+
+  const togglePush = () => pushAction(async () => {
+    if (push.sub) {
+      await postJSON('/api/push/off', { endpoint: push.sub.endpoint });
+      await push.sub.unsubscribe();
+      push.sub = null;
+      return 'Notifications are off for this device.';
+    }
+    // Ask first: iPhones only show the question straight after a tap.
+    if (await Notification.requestPermission() !== 'granted') return 'Notifications weren\'t allowed. You can change that in your device\'s settings.';
+    const sub = await push.reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: push.key });
+    try { await postJSON('/api/push', sub.toJSON()); } catch (err) { await sub.unsubscribe(); throw err; }
+    push.sub = sub;
+    return 'Notifications are on for this device. Send a test to check.';
+  });
+
+  const testPush = () => pushAction(async () => {
+    await postJSON('/api/push/test', { endpoint: push.sub.endpoint });
+    return 'Test sent. It should arrive within a few seconds.';
+  });
 
   // ---------- agent room ----------
   const SPEAKER = {
@@ -1518,6 +1594,9 @@
     loadMarket($('ticker').value.trim().toUpperCase(), $('date').value, false);
     $('watch-form').addEventListener('submit', addWatch);
     $('watch-list').addEventListener('click', removeWatch);
+    $('push-toggle').addEventListener('click', togglePush);
+    $('push-test').addEventListener('click', testPush);
+    loadPush();
     loadPaper();
     loadRisk();
     loadWatches();

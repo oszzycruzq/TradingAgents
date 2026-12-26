@@ -300,6 +300,8 @@ For an alert that isn't from a strategy, write `"buy"` or `"sell"` as the action
 
 The Price Watches panel in the web UI does the same job without webhooks: "buy PFE when it crosses 26.45". The listener (`python -m webapp.tradingview`) checks prices on Alpaca's free IEX feed every 5 seconds while the market is open, and a watch that goes off is treated like an alert: same limits and risk checks, sold before the close, and only logged unless `TA_TV_AUTOTRADE=true`. Each watch goes off once. IEX is one exchange, so prices can differ slightly from TradingView's, and a very brief touch can be missed.
 
+To get a notification when a watch goes off, press TURN ON in that panel on each device, then SEND TEST. An iPhone needs iOS 16.4 or later and the app opened from its Home Screen icon (see [On your phone](#on-your-phone)). The listener sends them, so it must be running; restart it after updating. Messages are encrypted and go through the phone maker's own push service, and they can show on a locked screen. Devices are kept in `eval_results/paper_trading/`.
+
 ### Teaching mode
 
 `tradingagents --teach` (or `python -m tradingagents.teaching AAPL 2026-10-20`) asks for your own BUY/HOLD/SELL call before the agents run, explains the jargon in each report, then compares your call with the desk's.
