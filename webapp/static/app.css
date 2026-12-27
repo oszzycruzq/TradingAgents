@@ -187,6 +187,10 @@ button, input, select { font: inherit; color: inherit; }
 #watch-ticker { text-transform: uppercase; }
 .watch-form button { height: 38px; padding: 0 14px; border-radius: 4px; font-family: var(--mono); font-size: 12px; font-weight: 600; cursor: pointer; }
 .watch-table { flex: none; }
+.push-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.push-row p { flex: 1 1 240px; }
+.push-row button { height: 38px; padding: 0 14px; border-radius: 4px; font-family: var(--mono); font-size: 12px; font-weight: 600; cursor: pointer; }
+.push-row button[hidden] { display: none; }
 #watch-list .why { white-space: normal; }
 #watch-list button { background: transparent; border: 0; color: var(--muted); font-family: var(--mono); font-size: 11px; cursor: pointer; }
 #watch-list button:hover { color: var(--text-2); }
@@ -505,6 +509,8 @@ body.scorecard-mode .layout, body.scorecard-mode .controls { display: none; }
   .range button { padding: 9px 14px; }
   .watch-form .field, .watch-form button { height: 44px; }
   .watch-form button { flex: 1 1 100%; }
+  .push-row p { flex-basis: 100%; }
+  .push-row button { flex: 1; height: 44px; }
   #watch-list button { min-height: 40px; }
   .tabs button { padding: 15px 16px; }
   .tab-body { padding: 16px 14px; }

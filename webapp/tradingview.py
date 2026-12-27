@@ -199,7 +199,7 @@ def create_app(price_watch: bool = False):
 
     @app.get("/health")
     def health():
-        return {"ok": True, "price_watch": price_watch, **status()}
+        return {"ok": True, "price_watch": price_watch, "notifies": price_watch, **status()}
 
     return app
 
@@ -229,6 +229,8 @@ def main():
     from . import watcher
     print("  price watches:", ", ".join(f"{w['action']} {w['ticker']} at {w['price']:g}" for w in watcher.active())
           or "none yet, add them in the web UI")
+    from . import push
+    print("  phone notifications:", f"{len(push.devices())} device(s)")
     threading.Thread(target=watcher.loop, args=(stop,), daemon=True).start()
     try:
         uvicorn.run(create_app(price_watch=True), host="127.0.0.1", port=args.port, log_level="warning")

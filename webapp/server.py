@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 
 from tradingagents.default_config import DEFAULT_CONFIG
 
-from . import broker, lock, market, patterns, risk, scorecard, trading, tradingview, watcher
+from . import broker, lock, market, patterns, push, risk, scorecard, trading, tradingview, watcher
 from .runs import (
     ANALYSTS,
     PRESETS,
@@ -61,6 +61,11 @@ def login_page():
 @app.get("/manifest.webmanifest")
 def manifest():
     return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+def service_worker():
+    return FileResponse(STATIC / "sw.js", media_type="text/javascript")
 
 
 @app.get("/api/config")
@@ -379,7 +384,7 @@ def _listener() -> dict:
 def watches_list():
     live = _listener()
     return {"running": bool(live.get("price_watch")), "autotrade": bool(live.get("autotrade")),
-            "watches": watcher.watches()[:20]}
+            "notifies": bool(live.get("notifies")), "watches": watcher.watches()[:20]}
 
 
 @app.post("/api/watches")
@@ -395,3 +400,43 @@ def watches_remove(watch_id: str):
     if not watcher.remove(watch_id):
         raise HTTPException(404, "That watch is already gone")
     return {"removed": watch_id}
+
+
+class PushDevice(BaseModel):
+    endpoint: str = Field(max_length=2000)
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(max_length=200)
+    auth: str = Field(max_length=100)
+
+
+class PushSubscription(PushDevice):
+    keys: PushKeys
+
+
+@app.get("/api/push")
+def push_key():
+    return {"key": push.public_key()}
+
+
+@app.post("/api/push")
+def push_on(req: PushSubscription):
+    try:
+        push.add(req.endpoint, req.keys.p256dh, req.keys.auth)
+    except push.PushError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"on": True}
+
+
+@app.post("/api/push/off")
+def push_off(req: PushDevice):
+    push.remove(req.endpoint)
+    return {"on": False}
+
+
+@app.post("/api/push/test")
+def push_test(req: PushDevice):
+    if error := push.test(req.endpoint):
+        raise HTTPException(502, error)
+    return {"sent": True}
